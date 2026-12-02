@@ -1,0 +1,5322 @@
+/**
+ * Single Source of Truth for Finance, Payment Realization, and Billing
+ * Admin SUN89 — Biro Jasa Management System
+ */
+
+import { useState, useEffect } from "react";
+import { auditLog } from "../utils/auditLog";
+import { permissionStore } from "./permissionStore";
+import { financeRepository } from "../../data/repositories/financeRepository";
+import { APP_CONFIG } from "../config/appConfig";
+import { parseDateSafe } from "./dashboardAdapter";
+import {
+  ProfitItem,
+  KasMessengerItem,
+  KasKantorItem,
+  PengeluaranItem,
+  LabaRugiMonthlyItem,
+} from "../../domain/finance/types";
+
+export type { ProfitItem, KasMessengerItem, KasKantorItem, PengeluaranItem, LabaRugiMonthlyItem };
+
+import { orderRepository } from "../../data/repositories/orderRepository";
+import { documentRepository } from "../../data/repositories/documentRepository";
+import { paymentMethodStore } from "./paymentMethodStore";
+import { systemSettingsStore } from "./systemSettingsStore";
+import { computeCanonicalLabaRugi, computeCashFlowReconciliation, CanonicalLabaRugiSummary, CashFlowReconciliationSummary } from "../../domain/finance/labaRugiCanonical";
+import { extractActivePendingPaymentRecords, isCashPaymentString, resolvePendingPaymentAmount } from "../../domain/finance/paymentMethodCanonical";
+import { resolveOrderGeneralComponentBreakdown } from "../../domain/order/generalCostVariables";
+import { resolveCanonicalInvoiceProfitAndHold } from "../../domain/finance/canonicalProfitEngine";
+export type { CashFlowReconciliationSummary };
+export type { CanonicalLabaRugiSummary };
+import {
+  resolveOrderSalesCategory,
+  projectOrderToContractRow,
+  deriveStatusPengerjaan,
+  deriveStatusPembayaran,
+} from "./penjualanContractData";
+
+import {
+  PaymentStatus,
+  RealizationStatus,
+  BillingLifecycleStatus,
+  PaymentSyncPayload,
+  PaymentSyncCallback,
+  InvoiceBillingRecord,
+  PenjualanContractCategory,
+  PaymentDueTrigger,
+  CollectionState,
+  derivePaymentStatus,
+  calculateInvoiceProfitMetrics,
+} from "../../domain/finance/types";
+import { SettlementCondition, RefundStatus, OperationalOrder } from "../../domain/order/types";
+import {
+  cleanPaymentDisplayToken,
+  extractCanonicalBankDisplayName,
+  formatPaymentMethodDisplayLabel,
+  getPaymentMethodFilterCategory,
+} from "../../domain/finance/paymentMethodCanonical";
+import type { ReimbursementRequest } from "../../domain/messenger/types";
+
+export type {
+  PaymentStatus,
+  RealizationStatus,
+  BillingLifecycleStatus,
+  PaymentSyncPayload,
+  PaymentSyncCallback,
+  InvoiceBillingRecord,
+  PenjualanContractCategory,
+  PaymentDueTrigger,
+  CollectionState,
+  SettlementCondition,
+  RefundStatus,
+  ReimbursementRequest,
+};
+
+export type OrderCreatorFn = (data: {
+  customer: string;
+  nopol: string;
+  layanan: string;
+  namaPemilik?: string;
+  nomorHP?: string;
+  wilayahSamsatAsal?: string;
+  jenisKendaraan?: string;
+  biayaJasa?: number;
+  totalEstimasi?: number;
+  uangMasuk?: number;
+  uangKeluar?: number;
+  r4r2?: string;
+  bpkb?: string;
+  [key: string]: any;
+}) => OperationalOrder | false;
+
+export type OrderAsyncCreatorFn = (data: {
+  customer: string;
+  nopol: string;
+  layanan: string;
+  namaPemilik?: string;
+  nomorHP?: string;
+  wilayahSamsatAsal?: string;
+  jenisKendaraan?: string;
+  biayaJasa?: number;
+  totalEstimasi?: number;
+  uangMasuk?: number;
+  uangKeluar?: number;
+  r4r2?: string;
+  bpkb?: string;
+  [key: string]: any;
+}) => Promise<OperationalOrder | false>;
+
+export interface ContractMutationResult {
+  success: boolean;
+  savedIndices?: number[];
+  savedDraftKeys?: string[];
+  savedOrderNos?: string[];
+  error?: {
+    code: string;
+    message: string;
+    field?: string;
+    statusCode?: number;
+  };
+}
+
+export {
+  derivePaymentStatus,
+  calculateInvoiceProfitMetrics,
+  resolveOrderSalesCategory,
+  projectOrderToContractRow,
+  deriveStatusPengerjaan,
+  deriveStatusPembayaran,
+};
+
+
+function toIsoCalendarDate(raw?: unknown): string {
+  if (raw === undefined || raw === null) return "";
+  const trimmed = String(raw).trim();
+  if (!trimmed || trimmed === "-") return "";
+  const dmy = trimmed.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+  }
+  const iso = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) {
+    return `${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}`;
+  }
+  return trimmed;
+}
+
+class FinanceStore {
+  private invoices: InvoiceBillingRecord[];
+  private kasKantor: KasKantorItem[];
+  private kasMessenger: KasMessengerItem[];
+  private pengeluaran: PengeluaranItem[];
+  private profitData: ProfitItem[];
+  private labaRugiData: LabaRugiMonthlyItem[];
+  private unsubscribeRepo?: () => void;
+  private unsubscribeOrderRepo?: () => void;
+  private unsubscribePermission?: () => void;
+  private lastReimbursementAuthKey: string | null = null;
+  private hasLoadedReimbursements = false;
+  private lastReimbursementFetchedAt = 0;
+  private reimbursementFetchPromise: Promise<void> | null = null;
+  private orderCreator: OrderCreatorFn | null = null;
+  private orderAsyncCreator: OrderAsyncCreatorFn | null = null;
+  private attemptedOrderStoreWire = false;
+
+  public setOrderCreator(creator: OrderCreatorFn): void {
+    this.orderCreator = creator;
+  }
+
+  public setOrderAsyncCreator(creator: OrderAsyncCreatorFn): void {
+    this.orderAsyncCreator = creator;
+    this.attemptedOrderStoreWire = true;
+  }
+
+  constructor() {
+    this.invoices = [];
+    this.kasKantor = [];
+    this.kasMessenger = [];
+    this.pengeluaran = [];
+    this.profitData = [];
+    this.labaRugiData = [];
+    this.contractDatasets = {
+      "perpanjangan-1-tahun": [],
+      "perpanjangan-5-tahun": [],
+      "mutasi-asal": [],
+      "mutasi-antar-daerah": [],
+      "balik-nama": [],
+      "tarik-berkas": [],
+      "duplikat-stnk": [],
+      "lainnya": [],
+      "mutasi-ld": [],
+      "mutasi-as": [],
+      bbn: [],
+      "perpanjangan-pajak": [],
+      "lain-lain": [],
+      "belum-kurang-bayar": [],
+      "profit-terpending": [],
+      "cashback-terpending": [],
+    };
+    this.syncFromRepository();
+    this.unsubscribeRepo = financeRepository.subscribe(() => {
+      this.syncFromRepository();
+    });
+
+    // Subscribe to order repository updates to project orders into Data Penjualan reactively
+    this.unsubscribeOrderRepo = orderRepository.subscribe(() => {
+      this.notify();
+    });
+
+    // Clear reimbursement session state on logout/failure; sync only after permission hydration succeeds
+    this.unsubscribePermission = permissionStore.subscribe(() => {
+      const authStatus = permissionStore.getSessionAuthStatus();
+      if (authStatus === "unauthenticated" || authStatus === "forbidden") {
+        this.reimbursementRequests = [];
+        this.lastReimbursementAuthKey = null;
+        this.hasLoadedReimbursements = false;
+        this.lastReimbursementFetchedAt = 0;
+        this.notify();
+        return;
+      }
+      if (authStatus === "authenticated" && typeof window !== "undefined" && this.canFetchReimbursements()) {
+        const key = this.buildReimbursementAuthKey();
+        if (this.lastReimbursementAuthKey !== key) {
+          void this.refreshReimbursements();
+        }
+      }
+    });
+  }
+
+  private getReimbursementToken(): string | null {
+    try {
+      if (typeof window !== "undefined" && window.localStorage) {
+        return window.localStorage.getItem("auth_token");
+      }
+      if (typeof process !== "undefined" && process.env?.AUTH_TOKEN) {
+        return process.env.AUTH_TOKEN;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  private buildReimbursementAuthKey(): string {
+    const token = this.getReimbursementToken() || "";
+    const role = permissionStore.getSessionRole() || "";
+    return `${token}::${role}`;
+  }
+
+  private canFetchReimbursements(): boolean {
+    if (!this.getReimbursementToken()) return false;
+    if (permissionStore.getSessionAuthStatus() !== "authenticated") return false;
+    const rawRole = (permissionStore.getSessionRole() || "").toLowerCase().trim();
+    if (!rawRole) return typeof window === "undefined";
+    return ["administrator", "admin", "finance", "messenger"].includes(rawRole);
+  }
+
+  public async initFromApi(): Promise<void> {
+    if (financeRepository && typeof (financeRepository as any).initFromApi === "function") {
+      await (financeRepository as any).initFromApi();
+    }
+    this.syncFromRepository();
+    if (this.canFetchReimbursements()) {
+      await this.refreshReimbursements({ skipIfRecent: true });
+    }
+  }
+
+  public syncFromRepository(): void {
+    const repoInvoices = financeRepository.getInvoices();
+    if (Array.isArray(repoInvoices)) {
+      this.invoices = repoInvoices;
+    }
+    const repoKas = financeRepository.getKasKantorList();
+    if (Array.isArray(repoKas)) {
+      this.kasKantor = repoKas;
+    }
+    const repoProfit = financeRepository.getProfitList();
+    if (Array.isArray(repoProfit)) {
+      this.profitData = repoProfit;
+    }
+    const repoPengeluaran = financeRepository.getPengeluaranList();
+    if (Array.isArray(repoPengeluaran)) {
+      this.pengeluaran = repoPengeluaran;
+    }
+    const repoMessenger = financeRepository.getKasMessengerList();
+    if (Array.isArray(repoMessenger)) {
+      this.kasMessenger = repoMessenger;
+    }
+    this.recomputeLabaRugi();
+    this.notify();
+  }
+
+  public recomputeLabaRugi(): void {
+    const canonical = computeCanonicalLabaRugi(
+      this.invoices,
+      this.pengeluaran,
+      this.kasMessenger,
+      "all",
+      this.profitData
+    );
+    this.labaRugiData = canonical.chartData;
+  }
+  private reimbursementRequests: ReimbursementRequest[] = [];
+
+  // Contract Datasets for DataPenjualan
+  private contractDatasets: Record<PenjualanContractCategory, any[]> = {
+    "perpanjangan-1-tahun": [],
+    "perpanjangan-5-tahun": [],
+    "mutasi-asal": [],
+    "mutasi-antar-daerah": [],
+    "balik-nama": [],
+    "tarik-berkas": [],
+    "duplikat-stnk": [],
+    "lainnya": [],
+    "mutasi-ld": [],
+    "mutasi-as": [],
+    bbn: [],
+    "perpanjangan-pajak": [],
+    "lain-lain": [],
+    "belum-kurang-bayar": [],
+    "profit-terpending": [],
+    "cashback-terpending": [],
+  };
+
+  private listeners: Set<() => void> = new Set();
+  private paymentSyncListeners: Set<PaymentSyncCallback> = new Set();
+  private kasCounter = 100;
+  private invoiceCounter = 200;
+  private profitCacheDirty = true;
+  private cachedProfitList: ProfitItem[] = [];
+  private cachedProfitSignature = "";
+
+  public subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  public onPaymentSync(callback: PaymentSyncCallback): () => void {
+    this.paymentSyncListeners.add(callback);
+    return () => this.paymentSyncListeners.delete(callback);
+  }
+
+  private notify(): void {
+    this.profitCacheDirty = true;
+    this.listeners.forEach((listener) => {
+      try {
+        listener();
+      } catch (err) {
+        console.error("FinanceStore listener error:", err);
+      }
+    });
+  }
+
+  private notifyPaymentSync(record: InvoiceBillingRecord): void {
+    if (!record.orderNo) return;
+    const statusPembayaran = record.status;
+    const payload: PaymentSyncPayload = {
+      orderNo: record.orderNo,
+      statusPembayaran,
+      dibayar: record.terbayar,
+      kurang: record.sisa,
+      totalBiaya: record.totalTagihan,
+      tanggalBayar: record.tanggalBayar || record.tanggal,
+      metodePembayaran: record.metodePembayaran,
+      settlementCondition: record.settlementCondition,
+      refundStatus: record.refundStatus,
+      overpayment: record.overpayment,
+    };
+    this.paymentSyncListeners.forEach((listener) => {
+      try {
+        listener(payload);
+      } catch (err) {
+        console.error("FinanceStore paymentSync listener error:", err);
+      }
+    });
+  }
+
+  // ==========================================
+  // GETTERS (SINGLE SOURCE OF TRUTH)
+  // ==========================================
+
+  public getInvoices(): InvoiceBillingRecord[] {
+    return this.invoices;
+  }
+
+  public getTagihanList(): InvoiceBillingRecord[] {
+    return this.invoices.filter((inv) => inv.billingStatus !== "COMPLETED");
+  }
+
+  public getCompletedTagihanList(): InvoiceBillingRecord[] {
+    return this.invoices.filter((inv) => inv.billingStatus === "COMPLETED");
+  }
+
+  public getProfitList(): ProfitItem[] {
+    if (!this.profitCacheDirty) {
+      return this.cachedProfitList;
+    }
+
+    const cancelledOrders = new Set<string>();
+    const cancelledInvoices = new Set<string>();
+    this.invoices.forEach((inv) => {
+      const st = String(inv.status || "").trim().toUpperCase();
+      const bst = String((inv as any).billingStatus || "").trim().toUpperCase();
+      if (st === "CANCELLED" || bst === "CANCELLED" || Boolean((inv as any).isCancelled)) {
+        if (inv.orderNo) cancelledOrders.add(String(inv.orderNo).trim().toUpperCase());
+        const invNo = inv.invoice || inv.invoiceNo;
+        if (invNo) cancelledInvoices.add(String(invNo).trim().toUpperCase());
+      }
+    });
+
+    const computedList = this.profitData
+      .filter((item) => {
+        const st = String((item as any).status || "").trim().toUpperCase();
+        if (st === "CANCELLED" || Boolean((item as any).isCancelled)) return false;
+        const ordKey = String((item as any).orderNo || "").trim().toUpperCase();
+        const invKey = String(item.invoice || "").trim().toUpperCase();
+        if (ordKey && cancelledOrders.has(ordKey)) return false;
+        if (invKey && cancelledInvoices.has(invKey)) return false;
+        return true;
+      })
+      .map((item) => {
+        const hasCanonicalLabel =
+          typeof (item as any).paymentMethodLabel === "string" &&
+          String((item as any).paymentMethodLabel).trim().length > 0;
+        const rawRek = String(item.rekening || "").trim();
+        const rawMethod = String(item.metodePembayaran || "").trim();
+        const isZeroVerified =
+          (item as any).verifiedPaymentCount === 0 || Number(item.uangMasuk ?? 0) <= 0;
+        const isUnlinked =
+          rawRek === "Belum Terhubung" ||
+          rawRek === "Belum Dibayar" ||
+          rawMethod === "-" ||
+          rawMethod === "Belum Terhubung";
+
+        const isCash =
+          !isZeroVerified &&
+          !isUnlinked &&
+          (rawRek.toLowerCase().includes("cash") ||
+            rawRek.toLowerCase().includes("tunai") ||
+            rawMethod.toLowerCase().includes("cash") ||
+            rawMethod.toLowerCase().includes("tunai"));
+        const namaBank =
+          isCash || isZeroVerified || isUnlinked
+            ? ""
+            : String(
+                (item as any).namaBank ||
+                  (item as any).bank ||
+                  (rawRek !== "Belum Terhubung" && rawRek !== "Belum Dibayar" ? rawRek : "")
+              ).trim();
+        const metodePencairan = isZeroVerified
+          ? "-"
+          : isCash
+            ? "Cash"
+            : namaBank || (!isUnlinked && rawMethod)
+              ? "Transfer Bank"
+              : "-";
+        const noRekening = isCash || isZeroVerified ? "" : String((item as any).nomorRekening || (item as any).noRekening || "").trim();
+        const namaRekening = isCash || isZeroVerified ? "" : String((item as any).namaPemilikRekening || (item as any).namaRekening || "").trim();
+        const rekeningLabel = isZeroVerified
+          ? "Belum Dibayar"
+          : hasCanonicalLabel
+            ? String((item as any).paymentMethodLabel)
+            : isCash
+              ? "Tunai"
+              : namaBank || (!isUnlinked && rawMethod) || "Belum Terhubung";
+
+      const isExplicitZeroItem = Boolean((item as any).isExplicitZero || (item as any).costClassification === "EXPLICIT_ZERO");
+      const itemCostVerif = String((item as any).costVerificationStatus || (item as any).cost_verification_status || "").trim().toUpperCase();
+      const itemCostClass = String((item as any).costClassification || (item as any).cost_classification || "").trim().toUpperCase();
+      const itemProfitStatus = String((item as any).profitStatus || (item as any).profit_status || "").trim().toUpperCase();
+      const itemHoldStatus = String((item as any).holdStatus || "").trim().toUpperCase();
+      const isItemCostPendingHold =
+        !isExplicitZeroItem &&
+        (itemHoldStatus === "HOLD_COST_PENDING" ||
+          itemProfitStatus === "HOLD_COST_PENDING" ||
+          Boolean((item as any).isDraftEstimate || (item as any).is_draft_estimate) ||
+          (item as any).isCostVerified === false ||
+          itemCostVerif === "PENDING_VERIFICATION" ||
+          itemCostVerif === "ESTIMATED" ||
+          itemCostVerif === "UNCONFIGURED" ||
+          itemCostClass === "ESTIMATED" ||
+          itemCostClass === "ESTIMATED_COST" ||
+          itemCostClass === "UNCONFIGURED");
+
+      const metrics = calculateInvoiceProfitMetrics({
+        dibayar: item.uangMasuk,
+        totalTagihan: (item as any).totalTagihan !== undefined ? (item as any).totalTagihan : item.uangMasuk,
+        biayaSamsat: item.biayaSamsat,
+        biayaAntarJemput: (item as any).biayaAntarJemput,
+        cashback: (item as any).cashback,
+        isExplicitZero: isExplicitZeroItem,
+      });
+
+      const canonicalProfit =
+        isItemCostPendingHold || Boolean((item as any).isFinancialAnomaly) || itemHoldStatus === "HOLD_ANOMALY"
+          ? 0
+          : (metrics.isGrossDeficit && item.profit === 0
+              ? metrics.grossServiceMargin
+              : (item.profit !== undefined ? item.profit : metrics.grossServiceMargin));
+
+      return {
+        ...item,
+        rekening: rekeningLabel,
+        profit: canonicalProfit,
+        holdStatus: isItemCostPendingHold ? "HOLD_COST_PENDING" : ((item as any).holdStatus || "NONE"),
+        profitStatus: isItemCostPendingHold ? "HOLD_COST_PENDING" : ((item as any).profitStatus || (item.uangMasuk >= ((item as any).totalTagihan ?? item.uangMasuk) && item.uangMasuk > 0 ? "REALIZED" : "PENDING")),
+        grossServiceMargin: isItemCostPendingHold ? 0 : metrics.grossServiceMargin,
+        netTransactionMargin: isItemCostPendingHold ? 0 : metrics.netTransactionMargin,
+        isGrossDeficit: isItemCostPendingHold ? false : metrics.isGrossDeficit,
+        isNetDeficit: isItemCostPendingHold ? false : metrics.isNetDeficit,
+        metodePencairan,
+        metodePembayaran: isZeroVerified
+          ? "-"
+          : hasCanonicalLabel
+            ? String((item as any).paymentMethodLabel)
+            : item.metodePembayaran || (isCash ? "Tunai" : (namaBank ? `Transfer ${namaBank}` : "Belum Terhubung")),
+        namaBank: isCash ? "" : namaBank,
+        bank: isCash ? "Tunai" : namaBank,
+        nomorRekening: noRekening,
+        noRekening: noRekening,
+        namaPemilikRekening: namaRekening,
+        namaRekening: namaRekening,
+        tanggalUangMasuk: item.uangMasuk > 0 ? (item.tanggalBayar || (item as any).tanggalUangMasuk || item.tanggal) : "",
+      };
+    });
+
+    const nextSignature = JSON.stringify(computedList);
+    this.profitCacheDirty = false;
+    if (nextSignature !== this.cachedProfitSignature) {
+      this.cachedProfitList = computedList;
+      this.cachedProfitSignature = nextSignature;
+    }
+    return this.cachedProfitList;
+  }
+
+  public getRefundPendingList(): any[] {
+    return this.invoices
+      .filter((inv) => {
+        const overpayment = Number(inv.overpayment || 0);
+        return overpayment > 0 && inv.refundStatus !== "PROCESSED";
+      })
+      .map((inv) => ({
+        ...inv,
+        overpayment: Number(inv.overpayment || 0),
+        statusRefund: inv.refundStatus || "PENDING",
+      }));
+  }
+
+  public getProfitPendingList(): any[] {
+    return this.invoices
+      .filter((inv) => {
+        // Exclude cancelled invoices/orders
+        if (
+          inv.status === "CANCELLED" ||
+          inv.billingStatus === "CANCELLED" ||
+          Boolean((inv as any).isCancelled)
+        ) {
+          return false;
+        }
+        if (inv.orderNo) {
+          const ord = orderRepository.getByOrderNo(inv.orderNo);
+          if (ord && (ord.currentStageName === "Dibatalkan" || Boolean((ord as any).isCancelled))) {
+            return false;
+          }
+        }
+
+        const total = Number(inv.totalTagihan) || 0;
+        const paid = Number(inv.terbayar ?? inv.dibayar) || 0;
+        const isPaidInFull = (total > 0 && paid >= total) || inv.status === "Lunas";
+
+        // Condition 1: Must be paid in full (verified payment >= total tagihan)
+        if (!isPaidInFull) return false;
+
+        // Condition 2: Profit stays pending until Samsat/work completion
+
+        // Condition 3: Operational work or Samsat document processing is NOT YET COMPLETED
+        let isOrderCompleted = false;
+        if (inv.orderNo) {
+          const ord = orderRepository.getByOrderNo(inv.orderNo);
+          if (ord) {
+            isOrderCompleted =
+              ord.currentStep >= 8 ||
+              Boolean((ord as any).isArchived) ||
+              ord.currentStageName === "Selesai" ||
+              ord.currentStageName === "Selesai (Arsip)" ||
+              Boolean(ord.settlementCondition && ord.settlementCondition !== "PENDING_FINALIZATION");
+          }
+        } else {
+          isOrderCompleted = inv.status === "Lunas" && inv.billingStatus === "COMPLETED";
+        }
+
+        // If order is already completed, it leaves Profit Terpending (moves to profit realisasi / laba rugi)
+        if (isOrderCompleted) return false;
+
+        return true;
+      })
+      .map((inv) => {
+        const total = Number(inv.totalTagihan) || 0;
+        const grossPaid = Number(inv.terbayar ?? inv.dibayar) || 0;
+        const refundedAmt = Number((inv as any).refundedAmount ?? 0);
+        const paid = (inv as any).uangMasuk !== undefined ? Number((inv as any).uangMasuk) : Math.max(0, grossPaid - refundedAmt);
+        const ord = inv.orderNo ? orderRepository.getByOrderNo(inv.orderNo) : null;
+
+        // Financial Detail: Uang Masuk
+        const totalTagihan = total;
+        const totalUangMasuk = paid > 0 ? paid : total;
+        const riwayatPembayaran = ord?.payment?.riwayatKoreksiPembayaran || [];
+
+        // Financial Detail: Pass-Through Dana Titipan (Pajak Samsat / Kas Negara)
+        const pkb = ord?.finalPkb ?? ord?.pkb ?? 0;
+        const swdkllj = ord?.finalSwdkllj ?? ord?.swdkllj ?? 0;
+        const dendaSwdkllj = ord?.finalDendaSwdkllj ?? ord?.dendaSwdkllj ?? 0;
+        const pnbpSamsat =
+          Number(ord?.finalMutasiKeluar ?? (ord as any)?.mutasiKeluar ?? 0) +
+          Number(ord?.finalMutasiMasuk ?? (ord as any)?.mutasiMasuk ?? 0);
+        const generalComponents = ord ? resolveOrderGeneralComponentBreakdown(ord) : [];
+        const includedGenMap = new Map(generalComponents.map((g) => [g.key, g]));
+        const readActiveGenOrOrd = (key: "pkb" | "swdkllj" | "opsenPkb" | "bbnkb" | "opsenBbnkb" | "penerbitanStnk" | "penerbitanTnkb", fallback: number) => {
+          const entry = includedGenMap.get(key);
+          if (entry) return entry.isActive && entry.includesInTotal ? entry.amount : 0;
+          return fallback;
+        };
+        const pkbEff = readActiveGenOrOrd("pkb", pkb);
+        const swdEff = readActiveGenOrOrd("swdkllj", swdkllj);
+        const extraGenSum =
+          readActiveGenOrOrd("opsenPkb", Number((ord as any)?.finalOpsenPkb ?? (ord as any)?.opsenPkb ?? 0)) +
+          readActiveGenOrOrd("bbnkb", Number((ord as any)?.finalBbnkb ?? (ord as any)?.bbnkb ?? 0)) +
+          readActiveGenOrOrd("opsenBbnkb", Number((ord as any)?.finalOpsenBbnkb ?? (ord as any)?.opsenBbnkb ?? 0)) +
+          readActiveGenOrOrd("penerbitanStnk", Number((ord as any)?.finalPenerbitanStnk ?? (ord as any)?.penerbitanStnk ?? 0)) +
+          readActiveGenOrOrd("penerbitanTnkb", Number((ord as any)?.finalPenerbitanTnkb ?? (ord as any)?.penerbitanTnkb ?? 0));
+        const rawOrderSamsat = Number((inv as any).biayaSamsat ?? (ord as any)?.costSnapshot?.biayaSamsat ?? 0);
+        const danaTitipanPajak = rawOrderSamsat > 0
+          ? rawOrderSamsat
+          : (pkbEff + swdEff + extraGenSum + dendaSwdkllj + pnbpSamsat);
+
+        // Pendapatan Jasa Biro (Fee Biro Jasa SUN89)
+        const biayaJasaBiro = ord?.finalBiayaJasa ?? ord?.biayaJasa ?? (Number(inv.profit) || Math.max(0, totalTagihan - danaTitipanPajak));
+
+        // Pengeluaran Aktual Biro
+        const actualExpenses = this.pengeluaran.filter(
+          (p) => p.keterangan && (p.keterangan.includes(inv.invoice) || (inv.orderNo && p.keterangan.includes(inv.orderNo)))
+        );
+        const totalPengeluaranAktualTercatat = actualExpenses.reduce((sum, p) => sum + (p.nominal || 0), 0);
+
+        const komponenPengeluaran: Array<{ nama: string; nominal: number; status: string }> = [];
+        if (pkbEff > 0) komponenPengeluaran.push({ nama: "PKB (Pajak Kendaraan Bermotor)", nominal: pkbEff, status: "Dana Titipan Samsat" });
+        if (swdEff > 0) komponenPengeluaran.push({ nama: "SWDKLLJ", nominal: swdEff, status: "Dana Titipan Samsat" });
+        for (const extraKey of ["opsenPkb", "bbnkb", "opsenBbnkb", "penerbitanStnk", "penerbitanTnkb"] as const) {
+          const item = includedGenMap.get(extraKey);
+          if (item && item.isActive && item.includesInTotal && item.amount > 0) {
+            komponenPengeluaran.push({ nama: item.label, nominal: item.amount, status: "Dana Titipan Samsat" });
+          }
+        }
+        if (dendaSwdkllj > 0) komponenPengeluaran.push({ nama: "Denda SWDKLLJ", nominal: dendaSwdkllj, status: "Dana Titipan Samsat" });
+        if (pnbpSamsat > 0) komponenPengeluaran.push({ nama: "PNBP / Proses Samsat", nominal: pnbpSamsat, status: "Dana Titipan Samsat" });
+        actualExpenses.forEach((exp) => {
+          komponenPengeluaran.push({ nama: exp.keterangan, nominal: exp.nominal, status: "Pengeluaran Aktual" });
+        });
+        if (komponenPengeluaran.length === 0 && inv.biayaSamsat > 0) {
+          komponenPengeluaran.push({ nama: "Beban Samsat & Proses", nominal: inv.biayaSamsat, status: "Estimasi Biaya Samsat" });
+        }
+
+        const totalUangKeluarAktual = totalPengeluaranAktualTercatat > 0 ? totalPengeluaranAktualTercatat : danaTitipanPajak;
+        const selisihKasSementara = totalUangMasuk - totalUangKeluarAktual;
+        const isPendingCostHeld =
+          !Boolean((inv as any).isExplicitZero) &&
+          (Boolean((inv as any).isDraftEstimate || (inv as any).is_draft_estimate) ||
+            ord?.isCostVerified === false ||
+            String((ord as any)?.costCompletenessStatus || "").toUpperCase() === "PARTIAL_ESTIMATE" ||
+            String((inv as any).profitStatus || (inv as any).profit_status || "").toUpperCase() === "HOLD_COST_PENDING" ||
+            ["PENDING_VERIFICATION", "ESTIMATED", "UNCONFIGURED"].includes(
+              String((inv as any).costVerificationStatus || (inv as any).cost_verification_status || "").toUpperCase()
+            ) ||
+            ["ESTIMATED", "ESTIMATED_COST", "UNCONFIGURED"].includes(
+              String((inv as any).costClassification || "").toUpperCase()
+            ));
+        const estimasiProfit = isPendingCostHeld ? 0 : biayaJasaBiro;
+
+        const dynamicAlasan = inv.alasanPending || (ord ? `Tahap ${ord.currentStep} (${ord.currentStageName}) — menunggu proses dokumen tuntas` : "Menunggu penyelesaian proses Samsat & biaya final");
+
+        const rawMethodSrc = ord?.payment?.metodePembayaran || inv.metodePembayaran || "";
+        const rawBankSrc = ord?.payment?.namaBank || inv.bank || "";
+        const snapshotSrc =
+          (inv as any).paymentMethodSnapshot ||
+          (inv as any).payment_method_snapshot ||
+          (ord?.payment as any)?.paymentMethodSnapshot ||
+          undefined;
+        const pendingCat = getPaymentMethodFilterCategory({
+          snapshot: snapshotSrc,
+          metode: rawMethodSrc,
+          bank: rawBankSrc,
+        });
+        const isPendingCash = pendingCat === "Tunai";
+        const resolvedPendingBank = isPendingCash
+          ? ""
+          : extractCanonicalBankDisplayName(rawBankSrc) ||
+            extractCanonicalBankDisplayName(rawMethodSrc) ||
+            cleanPaymentDisplayToken(rawBankSrc);
+        const resolvedPendingDisplay = formatPaymentMethodDisplayLabel(
+          {
+            snapshot: snapshotSrc,
+            metode: rawMethodSrc,
+            namaBank: resolvedPendingBank,
+          },
+          { fallback: "" }
+        );
+        const resolvedNoRek = isPendingCash
+          ? ""
+          : cleanPaymentDisplayToken(ord?.payment?.noRekening || (inv as any).noRekening);
+        const resolvedNamaRek = isPendingCash
+          ? ""
+          : cleanPaymentDisplayToken(ord?.payment?.namaRekening || (inv as any).namaRekening);
+
+        return {
+          ...inv,
+          pengurusan: inv.jenisLayanan || inv.layanan || "Layanan Samsat",
+          totalTagihan,
+          totalUangMasuk,
+          totalUangKeluarAktual,
+          selisihKasSementara,
+          estimasiProfit,
+          profit: estimasiProfit,
+          profitStatus: isPendingCostHeld ? "HOLD_COST_PENDING" : (inv.profitStatus || "PENDING"),
+          holdStatus: isPendingCostHeld ? "HOLD_COST_PENDING" : ((inv as any).holdStatus || "NONE"),
+          danaTitipanPajak,
+          biayaJasaBiro,
+          biayaSamsat: danaTitipanPajak,
+          uangMasuk: totalUangMasuk,
+          komponenPengeluaran,
+          riwayatPembayaran,
+          alasan: dynamicAlasan,
+          statusPengerjaan: ord ? ord.currentStageName : "Proses Samsat",
+          currentStep: ord?.currentStep ?? 4,
+          paymentMethodId: (inv as any).paymentMethodId || (ord?.payment as any)?.paymentMethodId || undefined,
+          paymentMethodSnapshot: snapshotSrc,
+          metodePencairan: pendingCat || "-",
+          namaBank: resolvedPendingBank,
+          nomorRekening: resolvedNoRek,
+          namaPemilikRekening: resolvedNamaRek,
+          metodePembayaran: resolvedPendingDisplay || "-",
+          bank: isPendingCash ? "Tunai" : resolvedPendingBank,
+          rekening: isPendingCash ? "Tunai" : resolvedPendingBank || resolvedPendingDisplay || "-",
+          namaRekening: resolvedNamaRek,
+          noRekening: resolvedNoRek,
+          tanggalUangMasuk: (ord?.payment?.tanggalBayar && ord?.payment?.tanggalBayar !== "-") ? ord.payment.tanggalBayar : (inv.tanggalBayar && inv.tanggalBayar !== "-" ? inv.tanggalBayar : inv.tanggal),
+        };
+      });
+  }
+
+  public getCashbackPendingList(): any[] {
+    const seenOrders = new Set<string>();
+    return this.invoices
+      .filter((inv) => {
+        // Persistent DB completion state: once completed ("Selesai"), NEVER show in active queue
+        if (
+          inv.cashbackCompletionStatus === "COMPLETED" ||
+          Boolean(inv.cashbackCompletedAt)
+        ) {
+          return false;
+        }
+
+        const ord = inv.orderNo ? orderRepository.getByOrderNo(inv.orderNo) : null;
+        const isCancelled =
+          inv.status === "CANCELLED" ||
+          inv.billingStatus === "CANCELLED" ||
+          Boolean((inv as any).isCancelled) ||
+          Boolean(ord && (ord.currentStageName === "Dibatalkan" || (ord as any).isCancelled));
+
+        const grossPaid = Number(inv.terbayar ?? inv.dibayar ?? ord?.payment?.dibayar ?? 0);
+        const refundedAmt = Number((inv as any).refundedAmount ?? 0);
+        const netUangMasuk = (inv as any).uangMasuk !== undefined
+          ? Number((inv as any).uangMasuk)
+          : Math.max(0, grossPaid - refundedAmt);
+        const paid = grossPaid;
+        const overpaymentFromInv = Number(inv.overpayment || 0);
+
+        // QC-01 Fix: If order is cancelled and customer has deposited funds, it MUST appear in Cashback Terpending for refund until processed
+        if (isCancelled) {
+          const refundable = overpaymentFromInv > 0 ? overpaymentFromInv : paid;
+          if (refundable <= 0) return false;
+          const remaining = inv.remainingRefund !== undefined ? Number(inv.remainingRefund) : refundable;
+          if (inv.refundStatus === "PROCESSED" && remaining <= 0) {
+            return false;
+          }
+          const key = inv.orderNo || `inv:${inv.id}`;
+          if (seenOrders.has(key)) return false;
+          seenOrders.add(key);
+          return true;
+        }
+
+        const legacyCashback = Number(inv.cashback) || 0;
+        const hasCashbackPending =
+          legacyCashback > 0 &&
+          String(inv.cashbackStatus || "PENDING").toUpperCase() !== "REALIZED";
+
+        // Overpayment on non-cancelled orders belongs in refund list, NOT cashback list (Scenario 12/13 requirement)
+        if (!hasCashbackPending) return false;
+
+        // Dedup by orderNo if exists
+        const key = inv.orderNo || `inv:${inv.id}`;
+        if (seenOrders.has(key)) return false;
+        seenOrders.add(key);
+
+        return true;
+      })
+      .map((inv) => {
+        const ord = inv.orderNo ? orderRepository.getByOrderNo(inv.orderNo) : null;
+        const isCancelled =
+          inv.status === "CANCELLED" ||
+          inv.billingStatus === "CANCELLED" ||
+          Boolean((inv as any).isCancelled) ||
+          Boolean(ord && (ord.currentStageName === "Dibatalkan" || (ord as any).isCancelled));
+
+        const grossPaid = Number(inv.terbayar ?? inv.dibayar ?? ord?.payment?.dibayar ?? 0);
+        const refundedAmt = Number((inv as any).refundedAmount ?? 0);
+        const netUangMasuk = (inv as any).uangMasuk !== undefined
+          ? Number((inv as any).uangMasuk)
+          : Math.max(0, grossPaid - refundedAmt);
+        const paid = grossPaid;
+        const biayaPokok = isCancelled ? 0 : ((inv.biayaSamsat !== undefined && inv.biayaSamsat !== null)
+          ? Number(inv.biayaSamsat)
+          : (Number(ord?.pkb || 0) + Number((ord as any)?.opsenPkb || 0) + Number((ord as any)?.bbnkb || 0) + Number((ord as any)?.opsenBbnkb || 0) + Number(ord?.swdkllj || 0) + Number(ord?.dendaSwdkllj || 0) + Number((ord as any)?.penerbitanStnk || 0) + Number((ord as any)?.penerbitanTnkb || 0) + Number((ord as any)?.mutasiKeluar || 0) + Number((ord as any)?.mutasiMasuk || 0)));
+        const biayaJasa = isCancelled ? 0 : ((ord?.biayaJasa !== undefined && ord?.biayaJasa !== null)
+          ? Number(ord.biayaJasa)
+          : (Number((inv as any)?.biayaJasa) || Number(inv.profit) || 0));
+        const biayaAntarJemput = isCancelled ? 0 : Number(ord?.biayaAntarJemput ?? (inv as any)?.biayaAntarJemput ?? 0);
+        const biayaLainnya = isCancelled ? 0 : Number((ord as any)?.biayaLainnya ?? (inv as any)?.biayaLainnya ?? 0);
+
+        const rawInvTotal = inv.totalTagihan ?? ord?.payment?.totalBiaya;
+        const total = isCancelled ? 0 : (rawInvTotal !== undefined && rawInvTotal !== null
+          ? Number(rawInvTotal)
+          : (biayaPokok + biayaJasa + biayaAntarJemput + biayaLainnya));
+
+        const overpayment = isCancelled ? (Number(inv.overpayment) || paid) : Math.max(0, paid - total);
+        const komisi = isCancelled ? 0 : (Number(inv.cashback) > 0 ? Number(inv.cashbackPaidAmount || inv.cashback || 0) : 0);
+
+        const orderNo = inv.orderNo || ord?.orderNo || "-";
+        const nopol = ord?.nopol || inv.nopol || "-";
+        const customer = ord?.customer || inv.customer || "-";
+        const phone = ord?.nomorHP || (inv as any)?.phone || (inv as any)?.noHP || "-";
+        const tanggalMasukBerkas = ord?.tanggalMasukBerkas || (inv as any)?.tanggalMasukBerkas || inv.tanggal || "-";
+        const pengurusan = isCancelled
+          ? `${ord?.layanan || inv.jenisLayanan || inv.layanan || "Layanan Samsat"} (Dibatalkan - Refund)`
+          : (ord?.layanan || inv.jenisLayanan || inv.layanan || "Layanan Samsat");
+
+        const totalKewajiban = overpayment > 0 ? overpayment : komisi;
+        const statusCashback = (inv as any).statusCashback || ((inv.refundStatus === "PROCESSED" || inv.cashbackStatus === "REALIZED") ? "Dibayar" : "Pending");
+
+        const currentStep = Number(ord?.currentStep ?? (inv as any)?.currentStep ?? 1);
+        const currentStageName = ord?.currentStageName || (inv as any)?.currentStageName || "Verifikasi";
+        const isOrderCompleted = ord
+          ? (
+              String((ord as any).statusPengerjaan || (ord as any).salesSnapshotStatus || "").trim() === "Selesai" ||
+              Boolean((ord as any).isArchived) ||
+              (ord.currentStep !== undefined && ord.currentStep >= 8) ||
+              ord.currentStageName === "Selesai" ||
+              ord.currentStageName === "Selesai (Arsip)" ||
+              ord.currentStageName === "Dokumen Telah Diterima"
+            )
+          : true;
+
+        const hasFinalCost = isCancelled || isOrderCompleted ? true : (ord ? Boolean(
+          ord.isVerified ||
+          (typeof (ord as any).finalCost === "number" && (ord as any).finalCost > 0) ||
+          ord.documentApproval?.stage5Verified ||
+          (ord.currentStep !== undefined && ord.currentStep >= 6)
+        ) : true);
+
+        const isSupervisiApproved = isCancelled || isOrderCompleted ? true : (ord ? Boolean(
+          ord.approvedBySpv ||
+          ord.documentApproval?.stage6Approved ||
+          (ord.currentStep !== undefined && ord.currentStep >= 7)
+        ) : true);
+
+        const isPayoutGated = isCancelled ? false : (!hasFinalCost || !isSupervisiApproved);
+        let payoutGatingReason = isCancelled ? "Pengembalian dana titipan pembatalan order (Refund)" : "";
+        if (!isCancelled) {
+          if (!hasFinalCost && !isSupervisiApproved) {
+            payoutGatingReason = "Biaya final belum ditetapkan & belum disetujui Supervisi";
+          } else if (!hasFinalCost) {
+            payoutGatingReason = "Biaya final belum ditetapkan (Stage 5)";
+          } else if (!isSupervisiApproved) {
+            payoutGatingReason = "Menunggu persetujuan Supervisi (Stage 6)";
+          }
+        }
+
+        const cashbackMethodSrc =
+          (inv as any).refundAccount?.metode ||
+          ord?.payment?.metodePembayaran ||
+          inv.metodePembayaran ||
+          "";
+        const cashbackBankSrc =
+          (inv as any).refundAccount?.bank ||
+          ord?.payment?.namaBank ||
+          inv.bank ||
+          "";
+        const cashbackSnapSrc =
+          (inv as any).refundAccount?.paymentMethodSnapshot ||
+          (inv as any).paymentMethodSnapshot ||
+          (inv as any).payment_method_snapshot ||
+          (ord?.payment as any)?.paymentMethodSnapshot ||
+          undefined;
+        const cashbackMethodId =
+          (inv as any).refundAccount?.paymentMethodId ||
+          (inv as any).paymentMethodId ||
+          (ord?.payment as any)?.paymentMethodId ||
+          undefined;
+        const cashbackCat = getPaymentMethodFilterCategory({
+          snapshot: cashbackSnapSrc,
+          metode: cashbackMethodSrc,
+          bank: cashbackBankSrc,
+        });
+        const isCashbackCash = cashbackCat === "Tunai";
+        const resolvedCashbackBank = isCashbackCash
+          ? ""
+          : extractCanonicalBankDisplayName(cashbackBankSrc) ||
+            extractCanonicalBankDisplayName(cashbackMethodSrc) ||
+            cleanPaymentDisplayToken(cashbackBankSrc);
+        const resolvedCashbackDisplay = formatPaymentMethodDisplayLabel(
+          {
+            snapshot: cashbackSnapSrc,
+            metode: cashbackMethodSrc,
+            namaBank: resolvedCashbackBank,
+          },
+          { fallback: "" }
+        );
+        const resolvedCashbackNoRek = isCashbackCash
+          ? ""
+          : cleanPaymentDisplayToken(
+              (inv as any).refundAccount?.noRekening ||
+                ord?.payment?.noRekening ||
+                (inv as any).noRekening
+            );
+        const resolvedCashbackNamaRek = isCashbackCash
+          ? ""
+          : cleanPaymentDisplayToken(
+              (inv as any).refundAccount?.namaRekening ||
+                ord?.payment?.namaRekening ||
+                (inv as any).namaRekening
+            );
+
+        return {
+          ...inv,
+          orderNo,
+          nopol,
+          customer,
+          phone,
+          tanggalMasukBerkas,
+          tanggal: tanggalMasukBerkas,
+          pengurusan,
+          biayaPokokSamsat: biayaPokok,
+          biayaJasa,
+          biayaAntarJemput,
+          totalTagihan: total,
+          uangMasuk: netUangMasuk > 0 || paid > 0 ? netUangMasuk : total,
+          grossUangMasuk: paid > 0 ? paid : total,
+          refundedAmount: refundedAmt,
+          nominalKelebihan: overpayment,
+          nominalKomisi: komisi,
+          jumlahCashback: totalKewajiban,
+          cashback: totalKewajiban,
+          status: statusCashback,
+          statusCashback,
+          currentStep,
+          currentStageName,
+          hasFinalCost,
+          isSupervisiApproved,
+          isPayoutGated,
+          payoutGatingReason,
+          paymentMethodId: cashbackMethodId,
+          paymentMethodSnapshot: cashbackSnapSrc,
+          metodePembayaran: resolvedCashbackDisplay || (cashbackCat || ""),
+          namaBank: resolvedCashbackBank,
+          nomorRekening: resolvedCashbackNoRek,
+          namaPemilikRekening: resolvedCashbackNamaRek,
+          alasanPending: (inv as any)?.alasan_pending || (inv as any)?.alasan || (ord as any)?.alasanPending || (overpayment > 0 ? "Kelebihan pembayaran konsumen yang perlu dikembalikan" : "Komisi rekanan"),
+          riwayatPembayaran: ord?.payment?.riwayatKoreksiPembayaran || [],
+        };
+      });
+  }
+
+  /**
+   * Persistent Cashback History ("Riwayat Cashback") backed by `cashback_history` table in SQLite.
+   * Persists across reload, logout, and server restart; supports safe soft-delete without touching financial ledgers.
+   */
+  public getCashbackHistoryList(): any[] {
+    const repoHistory = financeRepository.getCashbackHistory();
+    if (repoHistory !== null) {
+      return repoHistory.map((row: any) => {
+        const nominal = Number(row.nominal ?? row.jumlahCashback ?? 0);
+        const ord = row.orderNo && row.orderNo !== "-" ? orderRepository.getByOrderNo(row.orderNo) : null;
+        return {
+          ...row,
+          id: row.id,
+          invoiceId: row.invoiceId,
+          orderNo: row.orderNo && row.orderNo !== "-" ? row.orderNo : (row.invoiceNo || row.invoice || "-"),
+          nopol: row.nopol && row.nopol !== "-" ? row.nopol : (ord?.nopol || "-"),
+          customer: row.customer && row.customer !== "-" ? row.customer : (ord?.customer || "-"),
+          tanggalMasukBerkas: row.tanggalMasukBerkas || (ord as any)?.tanggalMasukBerkas || row.tanggalPencairan || "-",
+          tanggalPencairan: row.tanggalPencairan || row.cashbackPaidAt || row.refundProcessedAt || "-",
+          jumlahCashback: nominal,
+          nominalKelebihan: row.payoutType === "KOMISI" ? 0 : nominal,
+          nominalKomisi: row.payoutType === "KOMISI" ? nominal : 0,
+          petugasPencairan: row.petugasPencairan || row.cashbackCompletedBy || row.cashbackPaidBy || "-",
+          catatan: row.catatan || row.cashbackCompletionNotes || "",
+          status: row.status || row.statusCashback || "Dibayar",
+          statusCashback: row.statusCashback || row.status || "Dibayar",
+        };
+      });
+    }
+
+    const seenOrders = new Set<string>();
+    return this.invoices
+      .filter((inv) => {
+        const isCompleted = inv.cashbackCompletionStatus === "COMPLETED" || Boolean(inv.cashbackCompletedAt);
+        const isCancelled =
+          inv.status === "CANCELLED" ||
+          inv.billingStatus === "CANCELLED" ||
+          Boolean((inv as any).isCancelled);
+        const isSettledCashback =
+          Number(inv.cashback || 0) > 0 &&
+          String(inv.cashbackStatus || "").toUpperCase() === "REALIZED";
+        const isSettledRefund =
+          (isCancelled || Number(inv.overpayment || 0) > 0) &&
+          String(inv.refundStatus || "").toUpperCase() === "PROCESSED" &&
+          Number(inv.remainingRefund ?? 0) === 0;
+
+        if (!isCompleted && !isSettledCashback && !isSettledRefund) return false;
+        const key = inv.orderNo || `inv:${inv.id}`;
+        if (seenOrders.has(key)) return false;
+        seenOrders.add(key);
+        return true;
+      })
+      .map((inv) => {
+        const ord = inv.orderNo ? orderRepository.getByOrderNo(inv.orderNo) : null;
+        const isCancelled =
+          inv.status === "CANCELLED" ||
+          inv.billingStatus === "CANCELLED" ||
+          Boolean((inv as any).isCancelled);
+        const overpayment = Number(inv.overpayment || 0);
+        const komisi = isCancelled ? 0 : Number(inv.cashbackPaidAmount || inv.cashback || 0);
+        const totalKewajiban = isCancelled && overpayment > 0 ? overpayment : (komisi > 0 ? komisi : overpayment);
+        const orderNo = inv.orderNo || ord?.orderNo || "-";
+        const nopol = ord?.nopol || inv.nopol || "-";
+        const customer = ord?.customer || inv.customer || "-";
+        const phone = ord?.nomorHP || (inv as any)?.phone || "-";
+        const tanggalMasukBerkas = ord?.tanggalMasukBerkas || (inv as any)?.tanggalMasukBerkas || inv.tanggal || "-";
+        const pengurusan = ord?.layanan || inv.jenisLayanan || inv.layanan || "Layanan Samsat";
+
+        return {
+          ...inv,
+          orderNo,
+          nopol,
+          customer,
+          phone,
+          tanggalMasukBerkas,
+          pengurusan,
+          nominalKelebihan: overpayment,
+          nominalKomisi: komisi,
+          jumlahCashback: totalKewajiban,
+          tanggalPencairan: (inv as any).refundProcessedAt || (inv as any).cashbackPaidAt || inv.cashbackCompletedAt || tanggalMasukBerkas,
+          petugasPencairan: inv.cashbackCompletedBy || (inv as any).refundProcessedBy || (inv as any).cashbackPaidBy || "-",
+          catatan: inv.cashbackCompletionNotes || "",
+          status: inv.cashbackCompletionStatus === "COMPLETED" ? "Selesai" : "Dibayar",
+          statusCashback: inv.cashbackCompletionStatus === "COMPLETED" ? "Selesai" : "Dibayar",
+        };
+      })
+      .sort((a: any, b: any) => {
+        const tA = new Date(a.tanggalPencairan || a.cashbackCompletedAt || a.cashbackPaidAt || a.refundProcessedAt || a.tanggal || 0).getTime();
+        const tB = new Date(b.tanggalPencairan || b.cashbackCompletedAt || b.cashbackPaidAt || b.refundProcessedAt || b.tanggal || 0).getTime();
+        return tB - tA;
+      });
+  }
+
+  public getBelumBayarList(): any[] {
+    const seenOrders = new Set<string>();
+    return this.invoices
+      .filter((inv) => {
+        // Exclude cancelled invoices/orders
+        if (
+          inv.status === "CANCELLED" ||
+          inv.billingStatus === "CANCELLED" ||
+          Boolean((inv as any).isCancelled)
+        ) {
+          return false;
+        }
+
+        const ord = inv.orderNo ? orderRepository.getByOrderNo(inv.orderNo) : null;
+        if (ord && (ord.currentStageName === "Dibatalkan" || Boolean((ord as any).isCancelled))) {
+          return false;
+        }
+
+        const biayaPokok = (inv.biayaSamsat !== undefined && inv.biayaSamsat !== null)
+          ? Number(inv.biayaSamsat)
+          : (Number(ord?.pkb || 0) + Number((ord as any)?.opsenPkb || 0) + Number((ord as any)?.bbnkb || 0) + Number((ord as any)?.opsenBbnkb || 0) + Number(ord?.swdkllj || 0) + Number(ord?.dendaSwdkllj || 0) + Number((ord as any)?.penerbitanStnk || 0) + Number((ord as any)?.penerbitanTnkb || 0) + Number((ord as any)?.mutasiKeluar || 0) + Number((ord as any)?.mutasiMasuk || 0));
+        const biayaJasa = (ord?.biayaJasa !== undefined && ord?.biayaJasa !== null)
+          ? Number(ord.biayaJasa)
+          : (Number((inv as any)?.biayaJasa) || Number(inv.profit) || 0);
+        const biayaAntarJemput = Number(ord?.biayaAntarJemput ?? (inv as any)?.biayaAntarJemput ?? 0);
+        const biayaLainnya = Number((ord as any)?.biayaLainnya ?? (inv as any)?.biayaLainnya ?? 0);
+
+        const rawInvTotal = inv.totalTagihan ?? ord?.payment?.totalBiaya;
+        const total = rawInvTotal !== undefined && rawInvTotal !== null
+          ? Number(rawInvTotal)
+          : (biayaPokok + biayaJasa + biayaAntarJemput + biayaLainnya);
+
+        const grossPaid = Number(inv.terbayar ?? inv.dibayar ?? ord?.payment?.dibayar ?? 0);
+        const refundedAmt = Number((inv as any).refundedAmount ?? 0);
+        const netUangMasuk = (inv as any).uangMasuk !== undefined
+          ? Number((inv as any).uangMasuk)
+          : Math.max(0, grossPaid - refundedAmt);
+        const paid = grossPaid;
+        const remaining = Math.max(0, total - paid);
+
+        // Filter out zero or lunas
+        if (remaining <= 0 || total <= 0) return false;
+
+        // Dedup by orderNo if exists
+        const key = inv.orderNo || `inv:${inv.id}`;
+        if (seenOrders.has(key)) return false;
+        seenOrders.add(key);
+
+        return true;
+      })
+      .map((inv) => {
+        const ord = inv.orderNo ? orderRepository.getByOrderNo(inv.orderNo) : null;
+
+        const biayaPokok = (inv.biayaSamsat !== undefined && inv.biayaSamsat !== null)
+          ? Number(inv.biayaSamsat)
+          : (Number(ord?.pkb || 0) + Number((ord as any)?.opsenPkb || 0) + Number((ord as any)?.bbnkb || 0) + Number((ord as any)?.opsenBbnkb || 0) + Number(ord?.swdkllj || 0) + Number(ord?.dendaSwdkllj || 0) + Number((ord as any)?.penerbitanStnk || 0) + Number((ord as any)?.penerbitanTnkb || 0) + Number((ord as any)?.mutasiKeluar || 0) + Number((ord as any)?.mutasiMasuk || 0));
+        const biayaJasa = (ord?.biayaJasa !== undefined && ord?.biayaJasa !== null)
+          ? Number(ord.biayaJasa)
+          : (Number((inv as any)?.biayaJasa) || Number(inv.profit) || 0);
+        const biayaAntarJemput = Number(ord?.biayaAntarJemput ?? (inv as any)?.biayaAntarJemput ?? 0);
+        const biayaLainnya = Number((ord as any)?.biayaLainnya ?? (inv as any)?.biayaLainnya ?? 0);
+
+        const rawInvTotal = inv.totalTagihan ?? ord?.payment?.totalBiaya;
+        const total = rawInvTotal !== undefined && rawInvTotal !== null
+          ? Number(rawInvTotal)
+          : (biayaPokok + biayaJasa + biayaAntarJemput + biayaLainnya);
+
+        const grossPaid = Number(inv.terbayar ?? inv.dibayar ?? ord?.payment?.dibayar ?? 0);
+        const refundedAmt = Number((inv as any).refundedAmount ?? 0);
+        const netUangMasuk = (inv as any).uangMasuk !== undefined
+          ? Number((inv as any).uangMasuk)
+          : Math.max(0, grossPaid - refundedAmt);
+        const paid = grossPaid;
+        const remaining = Math.max(0, total - paid);
+        const actualStatus: PaymentStatus = paid > 0 ? "Kurang Bayar" : "Belum Bayar";
+
+        const orderNo = inv.orderNo || ord?.orderNo || "-";
+        const nopol = ord?.nopol || inv.nopol || "-";
+        const customer = ord?.customer || inv.customer || "-";
+        const phone = ord?.nomorHP || (inv as any)?.phone || (inv as any)?.noHP || "-";
+        const tanggalMasukBerkas = ord?.tanggalMasukBerkas || (inv as any)?.tanggalMasukBerkas || inv.tanggal || "-";
+        const pengurusan = ord?.layanan || inv.jenisLayanan || inv.layanan || "Layanan Samsat";
+        const statusPengerjaan = (ord as any)?.statusPengerjaan || ord?.currentStageName || "-";
+        const alasanPending = (inv as any)?.alasan_pending || (inv as any)?.alasan || (ord as any)?.alasanPending || (ord as any)?.alasan || "Masih terdapat sisa tagihan yang belum dibayar";
+
+        // Phase B Gating: Verify whether final cost is established and Supervisi is approved, OR Order Pengerjaan is Selesai
+        const isOrderCompleted = ord
+          ? (
+              String((ord as any).statusPengerjaan || (ord as any).salesSnapshotStatus || "").trim() === "Selesai" ||
+              Boolean((ord as any).isArchived) ||
+              (ord.currentStep !== undefined && ord.currentStep >= 8) ||
+              ord.currentStageName === "Selesai" ||
+              ord.currentStageName === "Selesai (Arsip)" ||
+              ord.currentStageName === "Dokumen Telah Diterima"
+            )
+          : true;
+
+        const isPartialUnverified = ord
+          ? Boolean(
+              ((ord as any).costSnapshot?.completenessStatus === "PARTIAL_ESTIMATE" ||
+                (ord as any).costCompletenessStatus === "PARTIAL_ESTIMATE" ||
+                (ord as any).isDraftEstimate) &&
+                !(ord as any).isCostVerified &&
+                !(ord as any).stage5CostVerified
+            )
+          : false;
+
+        const hasFinalCost = isOrderCompleted
+          ? true
+          : ord
+            ? (!isPartialUnverified &&
+                Boolean(
+                  ord.isVerified ||
+                    (ord as any).stage5CostVerified ||
+                    (typeof (ord as any).finalCost === "number" && (ord as any).finalCost > 0) ||
+                    ord.documentApproval?.stage5Verified ||
+                    (ord.currentStep !== undefined && ord.currentStep >= 6)
+                ))
+            : !((inv as any).costVerificationStatus === "PENDING_VERIFICATION" || (inv as any).isDraftEstimate);
+
+        const isSupervisiApproved = isOrderCompleted ? true : (ord ? Boolean(
+          ord.approvedBySpv ||
+          ord.documentApproval?.stage6Approved ||
+          (ord.currentStep !== undefined && ord.currentStep >= 7)
+        ) : true);
+
+        const isPaymentGated = !hasFinalCost || !isSupervisiApproved;
+        let paymentGatingReason = "";
+        if (!hasFinalCost && !isSupervisiApproved) {
+          paymentGatingReason = "Biaya final belum ditetapkan & belum disetujui Supervisi";
+        } else if (!hasFinalCost) {
+          paymentGatingReason = "Biaya final belum ditetapkan (Stage 5)";
+        } else if (!isSupervisiApproved) {
+          paymentGatingReason = "Menunggu persetujuan Supervisi (Stage 6)";
+        }
+
+        const pendingOrderRecords = extractActivePendingPaymentRecords(ord?.payment);
+        const resolvedPendingPaid = resolvePendingPaymentAmount({
+          payment: ord?.payment,
+          invoice: inv,
+          verifiedPaid: paid,
+          isCancelled: Boolean(
+            inv.status === "CANCELLED" ||
+              inv.billingStatus === "CANCELLED" ||
+              (inv as any).isCancelled ||
+              (ord as any)?.isCancelled
+          ),
+        });
+        const latestPendingRec = pendingOrderRecords.length > 0 ? pendingOrderRecords[pendingOrderRecords.length - 1] : undefined;
+        const invPendingMeta = (inv as any).pendingPaymentMeta;
+
+        const belumMethodSrc =
+          (paid > 0
+            ? (ord?.payment?.metodePembayaran || inv.metodePembayaran)
+            : (invPendingMeta?.metodePembayaran || latestPendingRec?.metodePembayaran || ord?.payment?.metodePembayaran || inv.metodePembayaran)) || "";
+        const belumBankSrc =
+          (paid > 0
+            ? ((ord?.payment as any)?.namaBank || inv.bank)
+            : (invPendingMeta?.namaBank || latestPendingRec?.namaBank || (ord?.payment as any)?.namaBank || inv.bank)) || "";
+        const belumSnapSrc =
+          (inv as any).paymentMethodSnapshot ||
+          (inv as any).payment_method_snapshot ||
+          (ord?.payment as any)?.paymentMethodSnapshot ||
+          undefined;
+        const belumMethodId =
+          (inv as any).paymentMethodId ||
+          (ord?.payment as any)?.paymentMethodId ||
+          undefined;
+        const belumCat = getPaymentMethodFilterCategory({
+          snapshot: belumSnapSrc,
+          metode: belumMethodSrc,
+          bank: belumBankSrc,
+        });
+        const isBelumCash = belumCat === "Tunai";
+        const resolvedBelumBank = isBelumCash
+          ? ""
+          : extractCanonicalBankDisplayName(belumBankSrc) ||
+            extractCanonicalBankDisplayName(belumMethodSrc) ||
+            cleanPaymentDisplayToken(belumBankSrc);
+        const resolvedBelumDisplay = formatPaymentMethodDisplayLabel(
+          {
+            snapshot: belumSnapSrc,
+            metode: belumMethodSrc,
+            namaBank: resolvedBelumBank,
+          },
+          { fallback: "" }
+        );
+        const resolvedBelumNoRek = isBelumCash
+          ? ""
+          : cleanPaymentDisplayToken(ord?.payment?.noRekening || (inv as any).noRekening);
+        const resolvedBelumNamaRek = isBelumCash
+          ? ""
+          : cleanPaymentDisplayToken(ord?.payment?.namaRekening || (inv as any).namaRekening);
+
+        return {
+          ...inv,
+          orderNo,
+          nopol,
+          customer,
+          phone,
+          tanggalMasukBerkas,
+          tanggal: tanggalMasukBerkas,
+          pengurusan,
+          biayaSamsat:
+            inv.biayaSamsat !== undefined && inv.biayaSamsat !== null
+              ? Number(inv.biayaSamsat)
+              : biayaPokok,
+          biayaJasa,
+          biayaAntarJemput,
+          biayaLainnya: (inv as any).biayaLainnya ?? (ord as any)?.biayaLainnya ?? 0,
+          ...(ord?.pkb !== undefined ? { pkb: ord.pkb } : {}),
+          ...((ord as any)?.opsenPkb !== undefined ? { opsenPkb: (ord as any).opsenPkb } : {}),
+          ...((ord as any)?.bbnkb !== undefined ? { bbnkb: (ord as any).bbnkb } : {}),
+          ...((ord as any)?.opsenBbnkb !== undefined ? { opsenBbnkb: (ord as any).opsenBbnkb } : {}),
+          ...(ord?.swdkllj !== undefined ? { swdkllj: ord.swdkllj } : {}),
+          ...(ord?.dendaSwdkllj !== undefined ? { dendaSwdkllj: ord.dendaSwdkllj } : {}),
+          ...((ord as any)?.finalDendaSwdkllj !== undefined ? { finalDendaSwdkllj: (ord as any).finalDendaSwdkllj } : {}),
+          ...((ord as any)?.penerbitanStnk !== undefined ? { penerbitanStnk: (ord as any).penerbitanStnk } : {}),
+          ...((ord as any)?.penerbitanTnkb !== undefined ? { penerbitanTnkb: (ord as any).penerbitanTnkb } : {}),
+          ...((ord as any)?.generalCostVariables ? { generalCostVariables: (ord as any).generalCostVariables } : {}),
+          ...(Array.isArray(ord?.costBreakdown) && ord.costBreakdown.length > 0 ? { costBreakdown: ord.costBreakdown } : {}),
+          ...(ord?.isCostVerified !== undefined ? { isCostVerified: ord.isCostVerified } : {}),
+          ...((ord as any)?.stage5CostVerified !== undefined ? { stage5CostVerified: (ord as any).stage5CostVerified } : {}),
+          ...((ord as any)?.costCompletenessStatus !== undefined ? { costCompletenessStatus: (ord as any).costCompletenessStatus } : {}),
+          ...(inv.biayaSamsat === undefined || inv.biayaSamsat === null ? { isSyntheticBiayaSamsatFallback: true } : {}),
+          ...(ord?.costSnapshot && !(inv as any).costSnapshot ? { costSnapshot: ord.costSnapshot } : {}),
+          totalTagihan: total,
+          uangMasuk: paid,
+          terbayar: paid,
+          dibayar: paid,
+          paymentMethodId: belumMethodId,
+          paymentMethodSnapshot: belumSnapSrc,
+          metodePembayaran: resolvedBelumDisplay || "",
+          namaBank: resolvedBelumBank,
+          nomorRekening: resolvedBelumNoRek,
+          namaPemilikRekening: resolvedBelumNamaRek,
+          pendingPaid: resolvedPendingPaid,
+          pendingPaymentAmount: resolvedPendingPaid,
+          pendingPaymentMeta:
+            resolvedPendingPaid > 0
+              ? invPendingMeta || {
+                  paymentId: latestPendingRec?.payment_id || latestPendingRec?.paymentId || latestPendingRec?.id,
+                  nominal: resolvedPendingPaid,
+                  tanggal: latestPendingRec?.tanggal || ord?.payment?.tanggalBayar,
+                  metodePembayaran: latestPendingRec?.metodePembayaran || ord?.payment?.metodePembayaran,
+                  namaBank: latestPendingRec?.namaBank || (ord?.payment as any)?.namaBank,
+                  statusVerifikasi: latestPendingRec?.statusVerifikasi || "MENUNGGU_BUKTI",
+                }
+              : undefined,
+          pendingPaymentId:
+            resolvedPendingPaid > 0
+              ? invPendingMeta?.paymentId || latestPendingRec?.payment_id || latestPendingRec?.paymentId || latestPendingRec?.id || undefined
+              : undefined,
+          pendingPaymentDate:
+            resolvedPendingPaid > 0
+              ? invPendingMeta?.tanggal || latestPendingRec?.tanggal || ord?.payment?.tanggalBayar || undefined
+              : undefined,
+          pendingPaymentMethod:
+            resolvedPendingPaid > 0
+              ? invPendingMeta?.metodePembayaran || latestPendingRec?.metodePembayaran || ord?.payment?.metodePembayaran || undefined
+              : undefined,
+          pendingPaymentBank:
+            resolvedPendingPaid > 0
+              ? invPendingMeta?.namaBank || latestPendingRec?.namaBank || (ord?.payment as any)?.namaBank || undefined
+              : undefined,
+          sisa: remaining,
+          kekurangan: remaining,
+          sisaTagihan: remaining,
+          status: actualStatus,
+          statusPengerjaan,
+          alasanPending,
+          alasan: alasanPending,
+          riwayatPembayaran: ord?.payment?.riwayatKoreksiPembayaran || [],
+          hasFinalCost,
+          isSupervisiApproved,
+          isPaymentGated,
+          paymentGatingReason,
+          spvApprovedAt: ord?.spvApprovedAt || ord?.documentApproval?.stage6ApprovedAt || null,
+          spvName: ord?.spvName || ord?.documentApproval?.stage6ApprovedBy || null,
+        };
+      });
+  }
+
+  public getKasKantorList(): KasKantorItem[] {
+    return this.kasKantor;
+  }
+
+  public getKasMessengerList(): KasMessengerItem[] {
+    return this.kasMessenger;
+  }
+
+  public getPengeluaranList(): PengeluaranItem[] {
+    return this.pengeluaran;
+  }
+
+  public getLabaRugiData(): LabaRugiMonthlyItem[] {
+    return this.labaRugiData;
+  }
+
+  public getCanonicalLabaRugi(
+    periodFilter: string = "monthly",
+    customStartDate?: string,
+    customEndDate?: string
+  ): CanonicalLabaRugiSummary {
+    return computeCanonicalLabaRugi(
+      this.invoices,
+      this.pengeluaran,
+      this.kasMessenger,
+      periodFilter,
+      this.profitData,
+      customStartDate,
+      customEndDate,
+      this.kasKantor
+    );
+  }
+
+  public getCashFlowReconciliation(
+    periodFilter: string = "monthly",
+    customStartDate?: string,
+    customEndDate?: string
+  ): CashFlowReconciliationSummary {
+    return computeCashFlowReconciliation(
+      this.kasKantor,
+      this.kasMessenger,
+      periodFilter,
+      customStartDate,
+      customEndDate
+    );
+  }
+
+  public syncInvoicesFromExternal(externalInvoices: InvoiceBillingRecord[]): void {
+    if (!Array.isArray(externalInvoices) || externalInvoices.length === 0) return;
+    externalInvoices.forEach((extInv) => {
+      const idx = this.invoices.findIndex(
+        (inv) => inv.id === extInv.id || inv.invoice === (extInv.invoiceNo || (extInv as any).invoice)
+      );
+      if (idx !== -1) {
+        this.invoices[idx] = { ...this.invoices[idx], ...extInv };
+      } else {
+        this.invoices.unshift(extInv);
+      }
+    });
+    this.notify();
+  }
+
+  // Synchronized contract data for DataPenjualan
+  public getContractData(category: PenjualanContractCategory): any[] {
+    if (category === "belum-kurang-bayar") {
+      return this.getBelumBayarList().map((inv) => {
+        const hasOwnBiayaSamsat =
+          inv.biayaSamsat !== undefined && inv.biayaSamsat !== null && !Boolean((inv as any).isSyntheticBiayaSamsatFallback);
+        return {
+          id: inv.id,
+          "Tanggal Masuk Berkas": inv.tanggal,
+          "R4 / R2": inv.r4r2 || "R4",
+          "Plat No": inv.nopol,
+          "Nama Customer": inv.customer,
+          "Nama Pemilik (STNK/BPKB)": inv.namaBerkas || "-",
+          Nama: inv.namaBerkas || "-",
+          "Jenis Pengurusan": inv.pengurusan || inv.jenisLayanan,
+          Samsat: inv.samsat || "Samsat",
+          "Skema Pembayaran": inv.metodePembayaran || "Tempo",
+          "Jenis Bayar": inv.metodePembayaran || "Tempo",
+          "Tanggal Uang Masuk": inv.terbayar > 0 ? inv.tanggal : "-",
+          "Uang Masuk dari Konsumen": inv.terbayar,
+          "Bank Uang Keluar": inv.bank || "Kas Kantor",
+          "Tanggal Uang Keluar": inv.tanggal,
+          "Biaya Pokok Samsat": hasOwnBiayaSamsat ? Number(inv.biayaSamsat) : 0,
+          "Uang Keluar dari Biro Jasa": hasOwnBiayaSamsat ? Number(inv.biayaSamsat) : 0,
+          ...(hasOwnBiayaSamsat ? { biayaSamsat: Number(inv.biayaSamsat) } : { isSyntheticBiayaSamsatFallback: true }),
+          ...((inv as any).biayaJasa !== undefined ? { biayaJasa: (inv as any).biayaJasa } : {}),
+          ...((inv as any).biayaAntarJemput !== undefined ? { biayaAntarJemput: (inv as any).biayaAntarJemput } : {}),
+          ...((inv as any).biayaLainnya !== undefined ? { biayaLainnya: (inv as any).biayaLainnya } : {}),
+          ...((inv as any).pkb !== undefined ? { pkb: (inv as any).pkb } : {}),
+          ...((inv as any).swdkllj !== undefined ? { swdkllj: (inv as any).swdkllj } : {}),
+          ...(inv.isExplicitZero ? { isExplicitZero: true } : {}),
+          ...((inv as any).costClassification ? { costClassification: (inv as any).costClassification } : {}),
+          ...((inv as any).costSnapshot ? { costSnapshot: (inv as any).costSnapshot } : {}),
+          Profit: inv.profit || 0,
+          Status: inv.status,
+          "Status Pembayaran": inv.status,
+          "No Invoice": inv.invoice,
+          "Tanda Terima": inv.tandaTerima || "-",
+          BPKB: inv.bpkb || "Ada",
+          "TTB BPKB": inv.ttbBPKB || "-",
+          Kekurangan: inv.kekurangan,
+        };
+      });
+    }
+
+    if (category === "profit-terpending") {
+      return this.getProfitPendingList().map((inv) => ({
+        id: inv.id,
+        "Tanggal Masuk Berkas": inv.tanggal,
+        "R4 / R2": inv.r4r2 || "R4",
+        "Plat No": inv.nopol,
+        "Nama Customer": inv.customer,
+        "Nama Pemilik (STNK/BPKB)": inv.namaBerkas || "-",
+        Nama: inv.namaBerkas || "-",
+        "Jenis Pengurusan": inv.pengurusan || inv.jenisLayanan,
+        Samsat: inv.samsat || "Samsat",
+        "Skema Pembayaran": inv.metodePembayaran || "Transfer",
+        "Jenis Bayar": inv.metodePembayaran || "Transfer",
+        "Tanggal Uang Masuk": inv.tanggal,
+        "Uang Masuk dari Konsumen": inv.totalUangMasuk,
+        "Bank Uang Keluar": inv.bank || "Belum Dikonfigurasi",
+        ...(!inv.bank ? { isSyntheticBankFallback: true } : {}),
+        "Tanggal Uang Keluar": inv.tanggal,
+        "Biaya Pokok Samsat": inv.totalUangKeluarAktual,
+        "Uang Keluar dari Biro Jasa": inv.totalUangKeluarAktual,
+        Profit: inv.estimasiProfit,
+        Status: "Pending",
+        "Status Pembayaran": "Lunas",
+        "No Invoice": inv.invoice,
+        "Tanda Terima": inv.tandaTerima || "-",
+        Alasan: inv.alasan || "Menunggu proses Samsat & biaya final",
+      }));
+    }
+
+    if (category === "cashback-terpending") {
+      return this.getCashbackPendingList().map((inv) => {
+        const hasOwnBiayaSamsat = inv.biayaSamsat !== undefined && inv.biayaSamsat !== null;
+        return {
+          id: inv.id,
+          "Tanggal Masuk Berkas": inv.tanggal,
+          "R4 / R2": inv.r4r2 || "R4",
+          "Plat No": inv.nopol,
+          "Nama Customer": inv.customer,
+          "Nama Pemilik (STNK/BPKB)": inv.namaBerkas || "-",
+          Nama: inv.namaBerkas || "-",
+          "Jenis Pengurusan": inv.pengurusan || inv.jenisLayanan,
+          Samsat: inv.samsat || "Samsat",
+          "Skema Pembayaran": inv.metodePembayaran || "Transfer",
+          "Jenis Bayar": inv.metodePembayaran || "Transfer",
+          "Tanggal Uang Masuk": inv.tanggal,
+          "Uang Masuk dari Konsumen": inv.uangMasuk,
+          "Bank Uang Keluar": inv.bank || "Belum Dikonfigurasi",
+          ...(!inv.bank ? { isSyntheticBankFallback: true } : {}),
+          "Tanggal Uang Keluar": inv.tanggal,
+          "Biaya Pokok Samsat": hasOwnBiayaSamsat ? Number(inv.biayaSamsat) : 0,
+          "Uang Keluar dari Biro Jasa": hasOwnBiayaSamsat ? Number(inv.biayaSamsat) : 0,
+          ...(hasOwnBiayaSamsat ? { biayaSamsat: Number(inv.biayaSamsat) } : { isSyntheticBiayaSamsatFallback: true }),
+          Profit: inv.profit || 0,
+          Status: "Pending",
+          "Status Pembayaran": "Lunas",
+          "No Invoice": inv.invoice,
+          "Tanda Terima": inv.tandaTerima || "-",
+          "Jumlah Cashback": inv.jumlahCashback,
+          "Cashback Persen": inv.cashbackPersen || "3.5%",
+          ...(!inv.cashbackPersen ? { isSyntheticCashbackPercentFallback: true } : {}),
+        };
+      });
+    }
+
+    // Operational categories: 7 Canonical Services (with legacy fallback)
+    const legacyRedirectMap: Record<string, string> = {
+      "mutasi-ld": "mutasi-antar-daerah",
+      "mutasi-as": "mutasi-asal",
+      bbn: "balik-nama",
+      "perpanjangan-pajak": "perpanjangan-1-tahun",
+      "lain-lain": "tarik-berkas",
+    };
+    const targetCategory = legacyRedirectMap[category] || category;
+
+    const rawAllOrders =
+      typeof orderRepository.getSalesFlat === "function"
+        ? orderRepository.getSalesFlat()
+        : orderRepository.getAllFlat();
+    const seenOrderNos = new Set<string>();
+    const allOrders = rawAllOrders.filter((o) => {
+      if (!o.orderNo) return true;
+      const normKey = String(o.orderNo).trim().toUpperCase();
+      if (seenOrderNos.has(normKey)) return false;
+      seenOrderNos.add(normKey);
+      return true;
+    });
+    const matchingOrders = allOrders.filter(
+      (order) => resolveOrderSalesCategory(order.layanan, (order as any).serviceId) === targetCategory
+    );
+
+    const archivedOrders = typeof orderRepository.getArchivedOrders === "function" ? orderRepository.getArchivedOrders() : [];
+    const archivedOrderNos = new Set(archivedOrders.map((o) => String(o.orderNo || "").trim().toUpperCase()));
+
+    const projectedRows = matchingOrders.map((order) => {
+      // Strict linking: Invoices must only be linked via orderNo or invoice identifier (never by nopol or customer name)
+      const normOrdNo = String(order.orderNo || "").trim().toUpperCase();
+      const linkedInvoice = this.invoices.find(
+        (inv) =>
+          (inv.orderNo && inv.orderNo.trim().toUpperCase() === normOrdNo) ||
+          (!inv.orderNo &&
+            order.payment?.invoiceNo &&
+            (inv.invoice === order.payment.invoiceNo || inv.invoiceNo === order.payment.invoiceNo))
+      );
+      const rawArchived = (order as any).isArchived;
+      const isArchived =
+        archivedOrderNos.has(normOrdNo) ||
+        rawArchived === true ||
+        Number(rawArchived) === 1 ||
+        Number(rawArchived) === 2;
+      return projectOrderToContractRow(order, linkedInvoice, isArchived);
+    });
+
+    const manualOrFixtureData = [
+      ...(this.contractDatasets[targetCategory as PenjualanContractCategory] || []),
+      ...(targetCategory !== category ? (this.contractDatasets[category] || []) : []),
+    ];
+
+    const mappedManual = manualOrFixtureData.map((row: any) => ({
+      ...row,
+      "Status Pengerjaan": row["Status Pengerjaan"] || "-",
+      "Status Pembayaran": row["Status Pembayaran"] || "Tagihan Tidak Tersedia",
+      Status: row["Status"] || row["Status Pengerjaan"] || "-",
+    }));
+    return [...projectedRows, ...mappedManual];
+  }
+
+  // =========================================================================
+  // CORE OPERATIONS (PAYMENT REALIZATION & PREVENTING DUPLICATE CASH INFLOW)
+  // =========================================================================
+
+  /**
+   * Record a payment (full or partial) on an invoice.
+   * Authoritatively updates invoice, realizes cash in Kas Kantor, and marks profit realized if fully paid.
+   */
+  public async recordPayment(
+    invoiceId: number | string,
+    amount: number,
+    options?: { paymentMethodId?: string; paymentMethod?: string; bank?: string; tanggal?: string; skipAudit?: boolean; buktiPembayaran?: any; catatan?: string; idempotencyKey?: string; autoVerify?: boolean }
+  ): Promise<boolean> {
+    if (amount <= 0) return false;
+
+    const ok = await Promise.resolve(
+      financeRepository.recordPayment(invoiceId, amount, { autoVerify: true, ...options })
+    );
+    if (ok) {
+      this.syncFromRepository();
+      const matched = this.invoices.find(
+        (inv) => inv.id === invoiceId || inv.invoice === String(invoiceId) || inv.invoiceNo === String(invoiceId)
+      );
+      if (matched) {
+        this.notifyPaymentSync(matched);
+      }
+    }
+    return !!ok;
+  }
+
+  /**
+   * Action "Selesaikan" for a paid or completing invoice.
+   * Settles any remaining balance, debits only the actual remaining cash delta to Kas Kantor,
+   * and transitions profit & cashback to REALIZED.
+   */
+  public resolveInvoice(
+    invoiceId: number | string,
+    options?: { paymentMethod?: string; bank?: string; skipAudit?: boolean }
+  ): boolean {
+    const idx = this.invoices.findIndex((inv) => inv.id === invoiceId || inv.invoice === String(invoiceId));
+    if (idx === -1) return false;
+
+    const record = this.invoices[idx];
+    const remainingBalance = record.sisa;
+
+    // If there is still unpaid balance, record it as cash received
+    if (remainingBalance > 0) {
+      void this.recordPayment(invoiceId, remainingBalance, { autoVerify: true, ...options });
+      return true;
+    }
+
+    // If already fully paid financially, ensure profit and cashback are marked REALIZED
+    record.status = "Lunas";
+    record.profitStatus = "REALIZED";
+    record.cashbackStatus = "REALIZED";
+    this.syncContractRowFromInvoice(record);
+
+    if (!options?.skipAudit) {
+      try {
+        auditLog.log({
+          userId: "usr-finance",
+          userName: "Finance User",
+          userRole: "finance",
+          action: "UPDATE",
+          module: "Finance - Tagihan",
+          details: `Pelunasan tagihan invoice ${record.invoice} (${record.customer})`,
+          metadata: { invoice: record.invoice, customer: record.customer },
+        });
+      } catch {
+        // safe fallback
+      }
+    }
+
+    this.notifyPaymentSync(record);
+    this.notify();
+    return true;
+  }
+
+  /**
+   * Action "Selesai" for Tagihan lifecycle (Requirement 3).
+   * Transitions an invoice to COMPLETED lifecycle status so it is archived from active billing.
+   * This is NOT a delete; historical financial record and ledger entries are completely preserved.
+   */
+  public async completeInvoice(
+    invoiceId: number | string,
+    completedBy?: string
+  ): Promise<boolean> {
+    const idx = this.invoices.findIndex((inv) => inv.id === invoiceId || inv.invoice === String(invoiceId) || inv.invoiceNo === String(invoiceId));
+    if (idx === -1) return false;
+
+    const record = this.invoices[idx];
+    if (record.billingStatus === "COMPLETED") return true;
+
+    // If not already Lunas, resolve payment first to ensure financial integrity
+    if (record.status !== "Lunas") {
+      await Promise.resolve(this.resolveInvoice(invoiceId, { skipAudit: true }));
+    }
+
+    if (typeof (financeRepository as any).completeInvoice === "function") {
+      const persisted = await financeRepository.completeInvoice(Number(record.id), completedBy);
+      if (!persisted) {
+        return false;
+      }
+    }
+
+    record.billingStatus = "COMPLETED";
+    record.completedAt = new Date().toISOString();
+    record.completedBy = completedBy || "Admin";
+
+    try {
+      auditLog.log({
+        userId: "usr-finance",
+        userName: completedBy || "Finance User",
+        userRole: "finance",
+        action: "UPDATE",
+        module: "Finance - Tagihan",
+        details: `Tagihan invoice ${record.invoice} (${record.customer}) diselesaikan`,
+        metadata: { invoice: record.invoice, customer: record.customer },
+      });
+    } catch {
+      // safe fallback
+    }
+
+    this.notifyPaymentSync(record);
+    this.notify();
+    return true;
+  }
+
+  /**
+   * Process refund for overpaid order (Section 10).
+   * Deducts refund from Kas Kantor as Kredit, marks refundStatus = "PROCESSED".
+   * Never creates negative tagihan or decreases revenue erroneously.
+   */
+  public processRefund(invoiceId: number | string, processedBy: string = "Finance"): boolean {
+    const idx = this.invoices.findIndex((inv) => inv.id === invoiceId || inv.invoice === String(invoiceId));
+    if (idx === -1) return false;
+    const record = this.invoices[idx];
+    const refundAmount = record.overpayment || 0;
+    if (refundAmount <= 0 || record.refundStatus === "PROCESSED") return false;
+
+    record.refundStatus = "PROCESSED";
+    record.settlementCondition = "SETTLED";
+
+    const lastTotal = this.kasKantor.length > 0 ? this.kasKantor[this.kasKantor.length - 1].total : 0;
+    this.kasKantor.push({
+      id: this.kasCounter++,
+      tanggal: new Date().toLocaleDateString("id-ID"),
+      status: "Kredit",
+      keterangan: `Refund kelebihan bayar: ${record.invoice} - ${record.customer} (${record.nopol})`,
+      debit: 0,
+      kredit: refundAmount,
+      total: lastTotal - refundAmount,
+      invoiceRef: record.invoice,
+    });
+
+    try {
+      auditLog.log({
+        userId: "usr-finance",
+        userName: processedBy,
+        userRole: "finance",
+        action: "UPDATE",
+        module: "Finance - Kas Kantor",
+        details: `Proses refund kelebihan bayar ${record.invoice} (${record.customer}): Rp ${refundAmount.toLocaleString("id-ID")}`,
+        metadata: { invoice: record.invoice, refundAmount },
+      });
+    } catch {
+      // safe fallback
+    }
+
+    this.notifyPaymentSync(record);
+    this.notify();
+    return true;
+  }
+
+  /**
+   * Settle / Pay cashback or refund overpayment.
+   * Debits single Kredit to Kas Kantor, marks cashbackStatus = "REALIZED" (or refundStatus = "PROCESSED"),
+   * logs to audit log, and notifies listeners without creating duplicate cash outflow.
+   */
+  public async processCashbackPayment(
+    invoiceId: number | string,
+    options?: {
+      processedBy?: string;
+      nominal?: number;
+      tanggal?: string;
+      catatan?: string;
+      bukti?: string;
+      buktiPembayaran?: any;
+      penerima?: string;
+      nomorHP?: string;
+      bank?: string;
+      noRekening?: string;
+      namaRekening?: string;
+      paymentType?: "ALL" | "KOMISI" | "KELEBIHAN";
+      paymentMethodId?: string;
+      paymentMethod?: string;
+      idempotencyKey?: string;
+      expectedVersion?: number;
+    }
+  ): Promise<boolean> {
+    const idx = this.invoices.findIndex((inv) => inv.id === invoiceId || inv.invoice === String(invoiceId) || inv.invoiceNo === String(invoiceId));
+    if (idx === -1) return false;
+    const record = this.invoices[idx];
+
+    const proof = options?.buktiPembayaran || (options?.bukti ? {
+      fileUrl: options.bukti,
+      fileName: "Bukti_Pencairan",
+      fileType: "image",
+    } : null);
+
+    const total = Number(record.totalTagihan) || 0;
+    const paid = Number(record.terbayar ?? record.dibayar) || 0;
+    const overpayment = Number(record.overpayment) > 0 ? Number(record.overpayment) : Math.max(0, paid - total);
+    const komisi = Number(record.cashback) || 0;
+
+    const pType = options?.paymentType || (overpayment > 0 && komisi === 0 ? "KELEBIHAN" : (komisi > 0 && overpayment === 0 ? "KOMISI" : "ALL"));
+    const calculatedAmount = pType === "KELEBIHAN" ? overpayment : (pType === "KOMISI" ? komisi : (overpayment + komisi));
+    const amountToPay = (options?.nominal !== undefined && Number(options.nominal) > 0)
+      ? Number(options.nominal)
+      : calculatedAmount;
+
+    if (amountToPay <= 0) return false;
+
+    const resolvedPmFromStore = options?.paymentMethodId
+      ? paymentMethodStore.getById(options.paymentMethodId)
+      : undefined;
+    const isCash = resolvedPmFromStore
+      ? isCashPaymentString(resolvedPmFromStore.bank || "") || isCashPaymentString(resolvedPmFromStore.nama_metode || "")
+      : options?.paymentMethod?.toLowerCase().includes("tunai") ||
+        options?.paymentMethod?.toLowerCase().includes("cash") ||
+        options?.bank?.toLowerCase().includes("tunai") ||
+        options?.bank?.toLowerCase().includes("cash") ||
+        options?.bank === "Kas Kantor" ||
+        options?.bank === "—" ||
+        options?.bank === "-";
+
+    if (typeof (financeRepository as any).payoutCashback !== "function") {
+      throw new Error("Provider keuangan aktif tidak mendukung pencairan cashback.");
+    }
+
+    try {
+      await (financeRepository as any).payoutCashback(Number(record.id), {
+        nominal: amountToPay,
+        paymentType: pType,
+        penerima: options?.penerima || record.customer,
+        nomorHP: options?.nomorHP || record.phone || "-",
+        bank: isCash ? "Tunai" : (resolvedPmFromStore?.bank || options?.bank || "Transfer Bank"),
+        noRekening: isCash ? "" : (resolvedPmFromStore?.nomor_rekening ?? options?.noRekening ?? ""),
+        namaRekening: isCash ? "" : (resolvedPmFromStore?.nama_rekening || options?.namaRekening || options?.penerima || record.customer),
+        paymentMethodId: resolvedPmFromStore?.id || options?.paymentMethodId,
+        paymentMethod: resolvedPmFromStore
+          ? (isCash ? "Tunai" : resolvedPmFromStore.nama_metode)
+          : (options?.paymentMethod || (isCash ? "Tunai" : "Transfer Bank")),
+        buktiPembayaran: proof,
+        catatan: options?.catatan,
+        tanggal: options?.tanggal || new Date().toISOString().split("T")[0],
+        idempotencyKey: options?.idempotencyKey,
+        expectedVersion: options?.expectedVersion,
+      });
+      this.syncFromRepository();
+      return true;
+    } catch (err) {
+      console.error("payoutCashback in financeStore failed:", err);
+      throw err;
+    }
+  }
+
+  public async completeCashback(
+    invoiceId: number | string,
+    options?: {
+      catatan?: string;
+      idempotencyKey?: string;
+      expectedVersion?: number;
+    }
+  ): Promise<InvoiceBillingRecord> {
+    const record = this.invoices.find(
+      (inv) =>
+        inv.id === invoiceId ||
+        inv.invoice === String(invoiceId) ||
+        inv.invoiceNo === String(invoiceId)
+    );
+    if (!record) {
+      throw new Error("Invoice cashback tidak ditemukan.");
+    }
+    if (typeof (financeRepository as any).completeCashback !== "function") {
+      throw new Error("Provider keuangan aktif tidak mendukung penyelesaian cashback.");
+    }
+
+    const updated = await (financeRepository as any).completeCashback(Number(record.id), {
+      catatan: options?.catatan,
+      idempotencyKey:
+        options?.idempotencyKey ||
+        `cb-complete-${record.id}-v${Number((record as any).payoutVersion ?? (record.payoutHistory || []).length)}`,
+      expectedVersion:
+        options?.expectedVersion !== undefined
+          ? options.expectedVersion
+          : Number((record as any).payoutVersion ?? (record.payoutHistory || []).length),
+    });
+
+    this.syncFromRepository();
+    this.notify();
+    return updated as InvoiceBillingRecord;
+  }
+
+  public async deleteCashbackHistory(historyId: number | string): Promise<boolean> {
+    if (typeof (financeRepository as any).deleteCashbackHistory !== "function") {
+      throw new Error("Provider keuangan aktif tidak mendukung penghapusan riwayat cashback.");
+    }
+    const ok = await (financeRepository as any).deleteCashbackHistory(historyId);
+    this.syncFromRepository();
+    this.notify();
+    return ok;
+  }
+
+  public async voidInvoicePayment(invoiceId: number | string, paymentId: number, reason: string): Promise<boolean> {
+    try {
+      const ok = await financeRepository.voidInvoicePayment(Number(invoiceId), paymentId, reason);
+      if (!ok) {
+        throw new Error("Provider keuangan aktif tidak mendukung pembatalan (Void) pembayaran.");
+      }
+      this.syncFromRepository();
+      return true;
+    } catch (err) {
+      console.error("voidInvoicePayment in financeStore failed:", err);
+      throw err;
+    }
+  }
+
+  public async voidCashbackPayout(invoiceId: number | string, reason: string): Promise<boolean> {
+    try {
+      const ok = await financeRepository.voidCashbackPayout(Number(invoiceId), reason);
+      if (!ok) {
+        throw new Error("Provider keuangan aktif tidak mendukung pembatalan (Void) cashback.");
+      }
+      this.syncFromRepository();
+      return true;
+    } catch (err) {
+      console.error("voidCashbackPayout in financeStore failed:", err);
+      throw err;
+    }
+  }
+
+  public async getVoidAuditHistory(): Promise<{ payments: any[]; cashbacks: any[] }> {
+    try {
+      return await financeRepository.getVoidAuditHistory();
+    } catch (err) {
+      console.error("getVoidAuditHistory failed:", err);
+      throw err;
+    }
+  }
+
+  /**
+   * Update an invoice when costs are recalculated from operational Order (e.g. Stage 5 Verifikasi Ulang)
+   * Prevents revenue leakage and synchronizes remaining balance deterministically.
+   */
+  public updateInvoiceFromOrder(
+    orderNo: string,
+    updates: Partial<InvoiceBillingRecord> & {
+      totalTagihan?: number;
+      biayaSamsat?: number;
+      profit?: number;
+      costItems?: any[];
+      settlementCondition?: SettlementCondition;
+      refundStatus?: RefundStatus;
+      overpayment?: number;
+      dueTrigger?: PaymentDueTrigger;
+      collectionStatus?: CollectionState;
+      terbayar?: number;
+      dibayar?: number;
+      sisa?: number;
+      status?: PaymentStatus;
+      alasan_pending?: string;
+      alasanPending?: string;
+      alasan?: string;
+    }
+  ): InvoiceBillingRecord | null {
+    const idx = this.invoices.findIndex((inv) => inv.orderNo === orderNo);
+    if (idx === -1) return null;
+
+    const record = this.invoices[idx];
+    const newTotal = updates.totalTagihan !== undefined ? updates.totalTagihan : record.totalTagihan;
+    const currentPaid = (updates as any).terbayar !== undefined ? (updates as any).terbayar : record.terbayar;
+    const newSisa = (updates as any).sisa !== undefined ? (updates as any).sisa : Math.max(0, newTotal - currentPaid);
+    const newOverpayment = (updates as any).overpayment !== undefined ? (updates as any).overpayment : Math.max(0, currentPaid - newTotal);
+    const newStatus = (updates as any).status || derivePaymentStatus(newTotal, currentPaid);
+
+    record.totalTagihan = newTotal;
+    record.terbayar = currentPaid;
+    record.dibayar = currentPaid;
+    (record as any).uangMasuk =
+      (updates as any).uangMasuk !== undefined
+        ? Number((updates as any).uangMasuk)
+        : Math.max(0, currentPaid - Number((record as any).refundedAmount || 0));
+    if ((updates as any).pendingPaid !== undefined) {
+      (record as any).pendingPaid = Number((updates as any).pendingPaid);
+      if (Number((updates as any).pendingPaid) === 0) {
+        (record as any).pendingPaymentMeta = undefined;
+      }
+    }
+    if ("pendingPaymentMeta" in updates) {
+      (record as any).pendingPaymentMeta = (updates as any).pendingPaymentMeta;
+    }
+    if (updates.tanggalBayar !== undefined) record.tanggalBayar = updates.tanggalBayar;
+    if ((updates as any).tanggalUangMasuk !== undefined) (record as any).tanggalUangMasuk = (updates as any).tanggalUangMasuk;
+    if (updates.metodePembayaran !== undefined) record.metodePembayaran = updates.metodePembayaran;
+    if (updates.bank !== undefined) record.bank = updates.bank;
+    record.sisa = newSisa;
+    record.overpayment = newOverpayment;
+    record.status = newStatus;
+    if (updates.biayaSamsat !== undefined) record.biayaSamsat = updates.biayaSamsat;
+    if ((updates as any).biayaLainnya !== undefined) {
+      (record as any).biayaLainnya = Math.max(0, Number((updates as any).biayaLainnya) || 0);
+    }
+    if ((updates as any).costVerificationStatus !== undefined) {
+      (record as any).costVerificationStatus = (updates as any).costVerificationStatus;
+    }
+    if ((updates as any).isDraftEstimate !== undefined) {
+      (record as any).isDraftEstimate = Boolean((updates as any).isDraftEstimate);
+    }
+    if ((updates as any).isCostVerified !== undefined) {
+      (record as any).isCostVerified = Boolean((updates as any).isCostVerified);
+    }
+    if ((updates as any).costCompletenessStatus !== undefined) {
+      (record as any).costCompletenessStatus = (updates as any).costCompletenessStatus;
+    }
+    if (updates.profit !== undefined) {
+      record.profit = updates.profit;
+    } else if ((updates as any).terbayar !== undefined || (updates as any).uangMasuk !== undefined || updates.totalTagihan !== undefined || updates.biayaSamsat !== undefined || (updates as any).biayaLainnya !== undefined) {
+      const recEval = resolveCanonicalInvoiceProfitAndHold({
+        totalTagihan: Number(newTotal || 0),
+        verifiedPaid: currentPaid,
+        biayaSamsat: Number(record.biayaSamsat || 0),
+        biayaLainnya: Number((record as any).biayaLainnya || 0),
+        isExplicitZero: Boolean((record as any).isExplicitZero || (record as any).isZeroCostPromotion),
+        isDraftEstimate: Boolean((record as any).isDraftEstimate),
+        isCostVerified: (record as any).isCostVerified,
+        costVerificationStatus: record.costVerificationStatus,
+        costClassification: record.costClassification,
+        costCompletenessStatus: (record as any).costCompletenessStatus,
+        profitStatus: record.profitStatus,
+      });
+      record.profit = recEval.grossProfit;
+    }
+
+    if (updates.settlementCondition !== undefined) record.settlementCondition = updates.settlementCondition;
+    if (updates.refundStatus !== undefined) record.refundStatus = updates.refundStatus;
+    if (updates.overpayment !== undefined) record.overpayment = updates.overpayment;
+    if (updates.dueTrigger !== undefined) record.dueTrigger = updates.dueTrigger;
+    if (updates.collectionStatus !== undefined) record.collectionStatus = updates.collectionStatus;
+
+    const settlementCond = updates.settlementCondition || record.settlementCondition;
+    const isCancelledRecord =
+      String(newStatus || "").trim().toUpperCase() === "CANCELLED" ||
+      String((record as any).billingStatus || "").trim().toUpperCase() === "CANCELLED" ||
+      Boolean((record as any).isCancelled);
+    const isFinalized = settlementCond && settlementCond !== "PENDING_FINALIZATION";
+    const isProfitRealized = !isCancelledRecord && newStatus === "Lunas" && isFinalized;
+
+    if (isCancelledRecord) {
+      record.profitStatus = "PENDING";
+      this.profitData = this.profitData.filter((p) => {
+        const pOrd = String((p as any).orderNo || "").trim().toUpperCase();
+        const rOrd = String((record as any).orderNo || orderNo || "").trim().toUpperCase();
+        return p.invoice !== record.invoice && (!rOrd || pOrd !== rOrd);
+      });
+    } else if (isProfitRealized) {
+      record.profitStatus = "REALIZED";
+      record.cashbackStatus = "REALIZED";
+      if (!record.collectionStatus) record.collectionStatus = "LUNAS";
+
+      const recordOrderNo = String((record as any).orderNo || orderNo || "").trim().toUpperCase();
+      const existingProfitIdx = this.profitData.findIndex(
+        (p) =>
+          (recordOrderNo && String((p as any).orderNo || "").trim().toUpperCase() === recordOrderNo) ||
+          p.invoice === record.invoice
+      );
+      if (existingProfitIdx >= 0) {
+        this.profitData[existingProfitIdx] = {
+          ...this.profitData[existingProfitIdx],
+          uangMasuk: newTotal, // Final cost (strictly excludes overpayment)
+          biayaSamsat: record.biayaSamsat,
+          profit: record.profit,
+        };
+      } else {
+        this.profitData.unshift({
+          id: this.profitData.length + 1,
+          orderNo: (record as any).orderNo || orderNo || "",
+          tanggal: record.tanggal,
+          nopol: record.nopol,
+          customer: record.customer,
+          namaBerkas: record.namaBerkas || "-",
+          pengurusan: record.jenisLayanan,
+          uangMasuk: newTotal, // Final cost (strictly excludes overpayment)
+          biayaSamsat: record.biayaSamsat,
+          profit: record.profit,
+          rekening: record.bank || "-",
+          invoice: record.invoice,
+          tanggalTTB: record.tanggal,
+          ttb: `TTB_${record.invoice.replace(/[^0-9]/g, "") || "001"}`,
+        } as any);
+      }
+    } else {
+      record.profitStatus = "PENDING";
+      record.cashbackStatus = "PENDING";
+    }
+
+    this.syncContractRowFromInvoice(record);
+    // Downstream Order -> Finance sync must not echo back via notifyPaymentSync(),
+    // otherwise orderStore.syncPaymentFromFinance fires a duplicate PUT after /verify-payment or /advance.
+    this.notify();
+    return record;
+  }
+
+  /**
+   * Synchronize an Invoice update into the matching Penjualan contract datasets
+   */
+  private syncContractRowFromInvoice(record: InvoiceBillingRecord): void {
+    const categories: PenjualanContractCategory[] = [
+      "perpanjangan-1-tahun",
+      "perpanjangan-5-tahun",
+      "mutasi-asal",
+      "mutasi-antar-daerah",
+      "balik-nama",
+      "tarik-berkas",
+      "duplikat-stnk",
+      "mutasi-ld",
+      "mutasi-as",
+      "bbn",
+      "perpanjangan-pajak",
+      "lain-lain",
+    ];
+    categories.forEach((cat) => {
+      const dataset = this.contractDatasets[cat];
+      const foundIdx = dataset.findIndex(
+        (row) => row["No Invoice"] === record.invoice || (row.orderNo && row.orderNo === record.orderNo)
+      );
+      if (foundIdx !== -1) {
+        const statusPembayaran = deriveStatusPembayaran(record);
+        dataset[foundIdx]["Status Pembayaran"] = statusPembayaran;
+        dataset[foundIdx]["Status"] = dataset[foundIdx]["Status Pengerjaan"] || statusPembayaran;
+        dataset[foundIdx]["Uang Masuk dari Konsumen"] = record.terbayar;
+      }
+    });
+  }
+
+  // ==========================================
+  // INVOICE CRUD
+  // ==========================================
+
+  public addInvoice(data: Partial<InvoiceBillingRecord>): InvoiceBillingRecord {
+    // Decision 1: Jangan buat invoice ganda untuk Order yang sama.
+    if (data.orderNo) {
+      const existing = this.invoices.find(
+        (inv) => inv.orderNo === data.orderNo && inv.billingStatus !== "ARCHIVED" && inv.billingStatus !== "CANCELLED"
+      );
+      if (existing) {
+        // Return existing authoritative invoice to prevent duplicates
+        return existing;
+      }
+    }
+
+    const total = data.totalTagihan || 0;
+    const paid = data.terbayar || 0;
+    const status = derivePaymentStatus(total, paid);
+    const isLunas = status === "Lunas";
+
+    const rawBiayaSamsat = data.biayaSamsat !== undefined ? Number(data.biayaSamsat) : 0;
+    const rawBiayaLainnya = (data as any).biayaLainnya !== undefined ? Number((data as any).biayaLainnya) : 0;
+    const canonicalEval = resolveCanonicalInvoiceProfitAndHold({
+      totalTagihan: total,
+      verifiedPaid: paid,
+      biayaSamsat: rawBiayaSamsat,
+      biayaLainnya: rawBiayaLainnya,
+      isExplicitZero: Boolean((data as any).isExplicitZero || (data as any).isZeroCostPromotion),
+      isDraftEstimate: Boolean((data as any).isDraftEstimate),
+      isCostVerified: (data as any).isCostVerified,
+      costVerificationStatus: (data as any).costVerificationStatus,
+      costClassification: (data as any).costClassification,
+      costCompletenessStatus: (data as any).costCompletenessStatus,
+    });
+    const canonicalProfit = canonicalEval.grossProfit;
+
+    const newRecord: InvoiceBillingRecord = {
+      id: this.invoiceCounter++,
+      tanggal: data.tanggal || new Date().toLocaleDateString("id-ID"),
+      customer: data.customer || "Pelanggan Baru",
+      nopol: (data.nopol || "B 0000 XXX").toUpperCase(),
+      jenisLayanan: data.jenisLayanan || "Pajak Tahunan",
+      totalTagihan: total,
+      terbayar: paid,
+      dibayar: paid,
+      uangMasuk: paid,
+      pendingPaid: Number((data as any).pendingPaid ?? 0),
+      sisa: Math.max(0, total - paid),
+      status,
+      billingStatus: data.billingStatus || "ACTIVE",
+      jatuhTempo:
+        data.jatuhTempo ||
+        (() => {
+          const d = new Date();
+          d.setDate(d.getDate() + (systemSettingsStore.getOperationalDefaults().invoiceDueDays || 7));
+          return d.toLocaleDateString("id-ID");
+        })(),
+      invoice: data.invoice !== undefined ? data.invoice : `INV-${new Date().getFullYear()}-${String(this.invoiceCounter).padStart(4, "0")}`,
+      orderNo: data.orderNo,
+      phone: data.phone?.trim() ? data.phone.trim() : undefined,
+      email: data.email,
+      alamat: data.alamat,
+      biayaSamsat: rawBiayaSamsat,
+      biayaJasa: data.biayaJasa !== undefined ? Number(data.biayaJasa) : 0,
+      biayaAntarJemput: data.biayaAntarJemput !== undefined ? Number(data.biayaAntarJemput) : 0,
+      biayaLainnya: rawBiayaLainnya,
+      profit: data.profit !== undefined ? Number(data.profit) : canonicalProfit,
+      profitStatus:
+        canonicalEval.holdStatus !== "NONE"
+          ? canonicalEval.holdStatus
+          : isLunas && data.settlementCondition !== "PENDING_FINALIZATION"
+            ? "REALIZED"
+            : "PENDING",
+      cashback: data.cashback || 0,
+      cashbackStatus: data.cashbackStatus || (isLunas && data.settlementCondition !== "PENDING_FINALIZATION" ? "REALIZED" : "PENDING"),
+      isCashRealized: paid > 0,
+      cashRecordedAmount: paid, // Set recorded amount to prevent double inflow
+      metodePembayaran: data.metodePembayaran || (paid > 0 ? "Transfer Bank" : "Tempo"),
+      bank: data.bank || "Kas Kantor",
+      settlementCondition: data.settlementCondition || "PENDING_FINALIZATION",
+      refundStatus: data.refundStatus || "NONE",
+      overpayment: data.overpayment || 0,
+      dueTrigger: data.dueTrigger || "AFTER_DOCUMENT_RECEIVED",
+      collectionStatus: data.collectionStatus || (isLunas ? "LUNAS" : "BELUM_JATUH_TEMPO"),
+    };
+
+    // If paid at creation ("Bayar di Awal"), record single initial debit to Kas Kantor
+    if (paid > 0) {
+      const lastTotal = this.kasKantor.length > 0 ? this.kasKantor[this.kasKantor.length - 1].total : 0;
+      this.kasKantor.push({
+        id: this.kasCounter++,
+        tanggal: newRecord.tanggal,
+        status: "Debit",
+        keterangan: `Penerimaan awal: ${newRecord.invoice} - ${newRecord.customer} (${newRecord.nopol})`,
+        debit: paid,
+        kredit: 0,
+        total: lastTotal + paid,
+        invoiceRef: newRecord.invoice,
+      });
+    }
+
+    this.invoices.unshift(newRecord);
+    this.notify();
+    return newRecord;
+  }
+
+  public updateInvoice(id: number | string, updates: Partial<InvoiceBillingRecord>): boolean {
+    const idx = this.invoices.findIndex((inv) => inv.id === id);
+    if (idx === -1) return false;
+
+    const current = this.invoices[idx];
+    const total = updates.totalTagihan !== undefined ? updates.totalTagihan : current.totalTagihan;
+    const paid = updates.terbayar !== undefined ? Math.min(total, updates.terbayar) : current.terbayar;
+    const status = derivePaymentStatus(total, paid);
+    const isLunas = status === "Lunas";
+
+    // REALIZATION RULE: Calculate cash newly received
+    const cashDelta = paid - current.cashRecordedAmount;
+    if (cashDelta > 0) {
+      const lastTotal = this.kasKantor.length > 0 ? this.kasKantor[this.kasKantor.length - 1].total : 0;
+      const paymentDate = new Date().toLocaleDateString("id-ID");
+      this.kasKantor.push({
+        id: this.kasCounter++,
+        tanggal: paymentDate,
+        status: "Debit",
+        keterangan: `Pelunasan: ${current.invoice} - ${current.customer} (${current.nopol})`,
+        debit: cashDelta,
+        kredit: 0,
+        total: lastTotal + cashDelta,
+        invoiceRef: current.invoice,
+      });
+      current.cashRecordedAmount = paid;
+      current.isCashRealized = true;
+    }
+
+    const settlementCond = updates.settlementCondition || current.settlementCondition;
+    const isCancelledUpdate =
+      String((updates as any).status || current.status || "").trim().toUpperCase() === "CANCELLED" ||
+      String((updates as any).billingStatus || (current as any).billingStatus || "").trim().toUpperCase() === "CANCELLED" ||
+      Boolean((updates as any).isCancelled ?? (current as any).isCancelled);
+    const isFinalized = settlementCond && settlementCond !== "PENDING_FINALIZATION";
+    const isProfitRealized = !isCancelledUpdate && (isLunas || status === "Kelebihan Bayar") && isFinalized;
+
+    const effectiveBiayaSamsat =
+      updates.biayaSamsat !== undefined ? Number(updates.biayaSamsat) : Number(current.biayaSamsat || 0);
+    const effectiveBiayaLainnya = Number(
+      (updates as any).biayaLainnya !== undefined
+        ? (updates as any).biayaLainnya
+        : ((current as any).biayaLainnya ?? 0)
+    );
+    const canonicalUpdateEval = resolveCanonicalInvoiceProfitAndHold({
+      totalTagihan: total,
+      verifiedPaid: paid,
+      biayaSamsat: effectiveBiayaSamsat,
+      biayaLainnya: effectiveBiayaLainnya,
+      isExplicitZero: Boolean(
+        (updates as any).isExplicitZero ?? (current as any).isExplicitZero ?? (current as any).isZeroCostPromotion
+      ),
+      isDraftEstimate: Boolean((updates as any).isDraftEstimate ?? (current as any).isDraftEstimate),
+      isCostVerified: (updates as any).isCostVerified ?? (current as any).isCostVerified,
+      costVerificationStatus:
+        (updates as any).costVerificationStatus ?? (current as any).costVerificationStatus,
+      costClassification: (updates as any).costClassification ?? (current as any).costClassification,
+      costCompletenessStatus:
+        (updates as any).costCompletenessStatus ?? (current as any).costCompletenessStatus,
+    });
+    const calculatedProfit = canonicalUpdateEval.grossProfit;
+
+    this.invoices[idx] = {
+      ...current,
+      ...updates,
+      totalTagihan: total,
+      terbayar: paid,
+      sisa: Math.max(0, total - paid),
+      status: isCancelledUpdate ? ("CANCELLED" as any) : status,
+      profit: isCancelledUpdate ? 0 : (updates.profit !== undefined ? updates.profit : calculatedProfit),
+      profitStatus: (isCancelledUpdate
+        ? "CANCELLED"
+        : canonicalUpdateEval.holdStatus !== "NONE"
+          ? canonicalUpdateEval.holdStatus
+          : isProfitRealized
+            ? "REALIZED"
+            : "PENDING") as RealizationStatus,
+      cashbackStatus: isProfitRealized ? "REALIZED" : "PENDING",
+    };
+
+    if (isCancelledUpdate) {
+      const currentOrderNo = String((current as any).orderNo || "").trim().toUpperCase();
+      this.profitData = this.profitData.filter(
+        (p) =>
+          p.invoice !== current.invoice &&
+          (!currentOrderNo || String((p as any).orderNo || "").trim().toUpperCase() !== currentOrderNo)
+      );
+    } else if (isProfitRealized) {
+      const currentOrderNo = String((current as any).orderNo || "").trim().toUpperCase();
+      const existingProfitIdx = this.profitData.findIndex(
+        (p) =>
+          (currentOrderNo && String((p as any).orderNo || "").trim().toUpperCase() === currentOrderNo) ||
+          p.invoice === current.invoice
+      );
+      if (existingProfitIdx >= 0) {
+        this.profitData[existingProfitIdx] = {
+          ...this.profitData[existingProfitIdx],
+          uangMasuk: canonicalUpdateEval.recognizedRevenue, // Recognized revenue strictly excludes overpayment
+          biayaSamsat: this.invoices[idx].biayaSamsat,
+          profit: this.invoices[idx].profit,
+        };
+      } else {
+        this.profitData.unshift({
+          id: this.profitData.length + 1,
+          orderNo: (current as any).orderNo || "",
+          tanggal: current.tanggal,
+          nopol: current.nopol,
+          customer: current.customer,
+          namaBerkas: current.namaBerkas || "-",
+          pengurusan: current.jenisLayanan,
+          uangMasuk: canonicalUpdateEval.recognizedRevenue, // Recognized revenue strictly excludes overpayment
+          biayaSamsat: this.invoices[idx].biayaSamsat,
+          profit: this.invoices[idx].profit,
+          rekening: current.bank || "-",
+          invoice: current.invoice,
+          tanggalTTB: current.tanggal,
+          ttb: `TTB_${current.invoice.replace(/[^0-9]/g, "") || "001"}`,
+        } as any);
+      }
+    }
+
+    this.syncContractRowFromInvoice(this.invoices[idx]);
+    this.notifyPaymentSync(this.invoices[idx]);
+    this.notify();
+    return true;
+  }
+
+  public deleteInvoice(id: number | string): boolean {
+    const idx = this.invoices.findIndex((inv) => inv.id === id);
+    if (idx === -1) return false;
+    this.invoices.splice(idx, 1);
+    this.notify();
+    return true;
+  }
+
+  // Phase 9.4: Reconcile temporary optimistic orderNo with backend-confirmed canonical orderNo
+  public reconcileOrderNo(
+    oldOrderNo: string,
+    newOrderNo: string,
+    newInvoiceNo?: string,
+    confirmedOrder?: OperationalOrder | null
+  ): boolean {
+    const existingIdx = this.invoices.findIndex((inv) => inv.orderNo === newOrderNo);
+    const tempIdx = this.invoices.findIndex((inv) => inv.orderNo === oldOrderNo);
+
+    // If an invoice for newOrderNo already exists (e.g. idempotent retry), remove the temp duplicate
+    if (existingIdx !== -1 && tempIdx !== -1 && existingIdx !== tempIdx) {
+      this.invoices.splice(tempIdx, 1);
+      this.notify();
+      return true;
+    }
+
+    const targetIdx = tempIdx !== -1 ? tempIdx : existingIdx;
+    if (targetIdx === -1) return false;
+    const inv = this.invoices[targetIdx];
+    inv.orderNo = newOrderNo;
+    if (newInvoiceNo) {
+      inv.invoice = newInvoiceNo;
+    }
+    // FIN-E: If backend auto-verified the initial payment (e.g., Buat Order Bayar di Awal),
+    // align the optimistic invoice immediately so in-memory calculations (e.g. syncFinalCostToFinance) stay exact.
+    if (confirmedOrder?.payment) {
+      const confirmedVerified = Boolean(confirmedOrder.payment.isPaymentVerified);
+      const confirmedPaid = confirmedVerified ? Number(confirmedOrder.payment.dibayar || 0) : 0;
+      const total = Number(inv.totalTagihan ?? confirmedOrder.payment.totalBiaya ?? 0);
+      inv.terbayar = confirmedPaid;
+      (inv as any).dibayar = confirmedPaid;
+      inv.sisa = Math.max(0, total - confirmedPaid);
+      const resolvedReconcilePending = resolvePendingPaymentAmount({
+        payment: confirmedOrder.payment,
+        verifiedPaid: confirmedPaid,
+        isCancelled: Boolean((confirmedOrder as any).isCancelled || confirmedOrder.currentStageName === "Dibatalkan"),
+      });
+      (inv as any).pendingPaid = resolvedReconcilePending;
+      if (resolvedReconcilePending === 0) {
+        delete (inv as any).pendingPaymentMeta;
+      }
+      inv.overpayment = total > 0 ? Math.max(0, confirmedPaid - total) : 0;
+      if (confirmedOrder.payment.metodePembayaran) {
+        inv.metodePembayaran = confirmedOrder.payment.metodePembayaran;
+      }
+      inv.status =
+        inv.overpayment > 0
+          ? "Kelebihan Bayar"
+          : inv.sisa <= 0 && total > 0
+            ? "Lunas"
+            : confirmedPaid > 0
+              ? "Kurang Bayar"
+              : "Belum Bayar";
+      inv.collectionStatus = inv.sisa <= 0 && total > 0 ? "LUNAS" : "BELUM_JATUH_TEMPO";
+    }
+    this.syncContractRowFromInvoice(inv);
+    this.notify();
+    return true;
+  }
+
+  // Phase 9.4: Clean up optimistic invoice if order creation fails (anti-ghost row)
+  public removeInvoiceByOrderNo(orderNo: string): boolean {
+    const idx = this.invoices.findIndex((inv) => inv.orderNo === orderNo);
+    if (idx === -1) return false;
+    this.invoices.splice(idx, 1);
+    this.notify();
+    return true;
+  }
+
+  // ==========================================
+  // KAS KANTOR CRUD
+  // ==========================================
+
+  public addKasKantor(item: Omit<KasKantorItem, "id" | "total"> & { total?: number }): KasKantorItem {
+    if (!financeRepository.addKasKantor) {
+      throw new Error("Provider keuangan aktif tidak mendukung penambahan Kas Kantor.");
+    }
+    const added = financeRepository.addKasKantor(item as any);
+    if (!added) {
+      throw new Error("Gagal menambahkan data Kas Kantor.");
+    }
+    this.syncFromRepository();
+    return added;
+  }
+
+  public async addKasKantorAsync(item: Omit<KasKantorItem, "id" | "total"> & { total?: number }): Promise<KasKantorItem> {
+    if (financeRepository.addKasKantorAsync) {
+      const added = await financeRepository.addKasKantorAsync(item as any);
+      this.syncFromRepository();
+      return added;
+    }
+    return this.addKasKantor(item);
+  }
+
+  public async updateKasKantor(
+    id: number,
+    updates: Partial<KasKantorItem> & { nominal?: number; reason?: string; editReason?: string }
+  ): Promise<KasKantorItem> {
+    if (!financeRepository.updateKasKantor) {
+      throw new Error("Provider keuangan aktif tidak mendukung pengeditan Kas Kantor.");
+    }
+    const updated = await financeRepository.updateKasKantor(id, updates);
+    this.syncFromRepository();
+    return updated;
+  }
+
+  public async deleteKasKantor(id: number, reason: string): Promise<boolean> {
+    const cleanReason = String(reason || "").trim();
+    if (cleanReason.length < 10) {
+      throw new Error("Alasan penghapusan permanen kas kantor wajib diisi minimal 10 karakter.");
+    }
+    const idx = this.kasKantor.findIndex((k) => k.id === id);
+    if (idx === -1) return false;
+
+    if (!financeRepository.deleteKasKantor) {
+      throw new Error("Provider keuangan aktif tidak mendukung penghapusan Kas Kantor.");
+    }
+    await financeRepository.deleteKasKantor(id, cleanReason);
+    this.syncFromRepository();
+    return true;
+  }
+
+  // ==========================================
+  // KAS MESSENGER CRUD
+  // ==========================================
+
+  public addKasMessenger(item: Omit<KasMessengerItem, "id" | "total"> & { total?: number }): KasMessengerItem {
+    if (!financeRepository.addKasMessenger) {
+      throw new Error("Provider keuangan aktif tidak mendukung penambahan Kas Messenger.");
+    }
+    const added = financeRepository.addKasMessenger(item);
+    if (!added) {
+      throw new Error("Gagal menambahkan data Kas Messenger.");
+    }
+    this.syncFromRepository();
+    return added;
+  }
+
+  public async addKasMessengerAsync(item: Omit<KasMessengerItem, "id" | "total"> & { total?: number }): Promise<KasMessengerItem> {
+    if (financeRepository.addKasMessengerAsync) {
+      const added = await financeRepository.addKasMessengerAsync(item);
+      this.syncFromRepository();
+      return added;
+    }
+    return this.addKasMessenger(item);
+  }
+
+  public async updateKasMessenger(
+    id: number,
+    updates: Partial<KasMessengerItem> & { reason?: string; editReason?: string }
+  ): Promise<KasMessengerItem> {
+    if (!financeRepository.updateKasMessenger) {
+      throw new Error("Provider keuangan aktif tidak mendukung pengeditan Kas Messenger.");
+    }
+    const updated = await financeRepository.updateKasMessenger(id, updates);
+    this.syncFromRepository();
+    return updated;
+  }
+
+  public async deleteKasMessenger(id: number, reason: string): Promise<boolean> {
+    const cleanReason = String(reason || "").trim();
+    if (cleanReason.length < 10) {
+      throw new Error("Alasan penghapusan permanen kas messenger wajib diisi minimal 10 karakter.");
+    }
+    const idx = this.kasMessenger.findIndex((k) => k.id === id);
+    if (idx === -1) return false;
+
+    if (!financeRepository.deleteKasMessenger) {
+      throw new Error("Provider keuangan aktif tidak mendukung penghapusan Kas Messenger.");
+    }
+    await financeRepository.deleteKasMessenger(id, cleanReason);
+    this.syncFromRepository();
+    return true;
+  }
+
+  // ==========================================
+  // PENGELUARAN CRUD
+  // ==========================================
+
+  public addPengeluaran(item: Omit<PengeluaranItem, "id">): PengeluaranItem {
+    if (!financeRepository.addPengeluaran) {
+      throw new Error("Provider keuangan aktif tidak mendukung penambahan Pengeluaran.");
+    }
+    const added = financeRepository.addPengeluaran(item);
+    if (!added) {
+      throw new Error("Gagal menambahkan data Pengeluaran.");
+    }
+    this.syncFromRepository();
+    return added;
+  }
+
+  public updatePengeluaran(id: number, updates: Partial<PengeluaranItem>): boolean {
+    const idx = this.pengeluaran.findIndex((p) => p.id === id);
+    if (idx === -1) return false;
+    this.pengeluaran[idx] = { ...this.pengeluaran[idx], ...updates };
+    this.notify();
+    return true;
+  }
+
+  public async deletePengeluaran(id: number, reason: string): Promise<boolean> {
+    const cleanReason = String(reason || "").trim();
+    if (cleanReason.length < 10) {
+      throw new Error("Alasan penghapusan permanen pengeluaran wajib diisi minimal 10 karakter.");
+    }
+    const idx = this.pengeluaran.findIndex((p) => p.id === id);
+    if (idx === -1) return false;
+
+    if (!financeRepository.deletePengeluaran) {
+      throw new Error("Provider keuangan aktif tidak mendukung penghapusan Pengeluaran.");
+    }
+    await financeRepository.deletePengeluaran(id, cleanReason);
+    this.syncFromRepository();
+    return true;
+  }
+
+  // ==========================================
+  // DATA PENJUALAN CONTRACT SYNC
+  // ==========================================
+
+  private buildOrderUpdatesFromContractFields(
+    order: OperationalOrder | undefined,
+    orderNo: string,
+    updatedFields: Record<string, any>
+  ): Partial<OperationalOrder> {
+    const orderUpdates: Partial<OperationalOrder> = {};
+    const nextPayment: any = order?.payment ? { ...order.payment } : {};
+    let paymentTouched = false;
+
+    // 1. Informasi Berkas
+    const tglBerkasVal = updatedFields["Tanggal Masuk Berkas"] ?? updatedFields.tanggalMasukBerkas ?? updatedFields.tanggal_masuk_berkas;
+    if (tglBerkasVal !== undefined) {
+      const isoBerkas = toIsoCalendarDate(tglBerkasVal) || String(tglBerkasVal).trim();
+      orderUpdates.tanggalMasukBerkas = isoBerkas;
+      (orderUpdates as any).tanggal_masuk_berkas = isoBerkas;
+    }
+
+    const custVal = updatedFields["Nama Customer"] ?? updatedFields["Customer"];
+    if (custVal !== undefined) {
+      orderUpdates.customer = String(custVal).trim();
+    }
+    const ownerVal = updatedFields["Nama Pemilik (STNK/BPKB)"] ?? updatedFields["Nama"];
+    if (ownerVal !== undefined) {
+      orderUpdates.namaPemilik = String(ownerVal).trim() || "-";
+    }
+    const plateVal = updatedFields["Plat No"] ?? updatedFields["Nomor Polisi"];
+    if (plateVal !== undefined) {
+      orderUpdates.nopol = String(plateVal).trim();
+    }
+    const serviceVal = updatedFields["Jenis Pengurusan"] ?? updatedFields["Layanan"];
+    if (serviceVal !== undefined) {
+      orderUpdates.layanan = String(serviceVal).trim();
+    }
+    const samsatVal = updatedFields["Samsat Asal"] ?? updatedFields["Samsat"] ?? updatedFields["Wilayah Samsat Asal"] ?? updatedFields.samsatAsal;
+    if (samsatVal !== undefined) {
+      orderUpdates.wilayahSamsatAsal = String(samsatVal).trim();
+      (orderUpdates as any).samsat_asal = String(samsatVal).trim();
+    }
+    const samsatTujuanVal = updatedFields["Samsat Tujuan"] ?? updatedFields.wilayahSamsatTujuan ?? updatedFields.samsatTujuan;
+    if (samsatTujuanVal !== undefined) {
+      orderUpdates.wilayahSamsatTujuan = String(samsatTujuanVal).trim();
+      (orderUpdates as any).samsat_tujuan = String(samsatTujuanVal).trim();
+    }
+    if (updatedFields["R4 / R2"]) {
+      orderUpdates.jenisKendaraan = updatedFields["R4 / R2"] === "R2" ? "Motor" : "Mobil";
+    }
+    if (updatedFields["Status Kepemilikan"]) {
+      orderUpdates.kepemilikanKendaraan = updatedFields["Status Kepemilikan"];
+      (orderUpdates as any).statusKepemilikan = updatedFields["Status Kepemilikan"];
+    }
+    const phoneVal = updatedFields["Nomor HP"] ?? updatedFields["No HP"] ?? updatedFields.phone;
+    if (phoneVal !== undefined) {
+      orderUpdates.nomorHP = String(phoneVal).trim();
+    }
+
+    // 2. Structured 9-Part Address
+    const hasAnyAddr = Boolean(
+      updatedFields.detailAlamat || updatedFields["Detail Alamat"] ||
+      updatedFields.kota || updatedFields["Kota/Kabupaten"] ||
+      updatedFields.kecamatan || updatedFields["Kecamatan"] ||
+      updatedFields.kelurahan || updatedFields["Kelurahan/Desa"] ||
+      updatedFields.rtRw || updatedFields["RT/RW"] ||
+      updatedFields.nomorRumah || updatedFields["Nomor Rumah"] ||
+      updatedFields.patokan || updatedFields["Patokan"] ||
+      updatedFields.linkLokasi || updatedFields["Link Lokasi"] ||
+      updatedFields.provinsi || updatedFields["Provinsi"] ||
+      updatedFields["Alamat"] || updatedFields.alamat
+    );
+    if (hasAnyAddr) {
+      const detail = (updatedFields.detailAlamat ?? updatedFields["Detail Alamat"] ?? order?.alamatPenjemputan?.detail ?? "").trim();
+      const kota = (updatedFields.kota ?? updatedFields["Kota/Kabupaten"] ?? order?.alamatPenjemputan?.kota ?? "").trim();
+      const kecamatan = (updatedFields.kecamatan ?? updatedFields["Kecamatan"] ?? order?.alamatPenjemputan?.kecamatan ?? "").trim();
+      const kelurahan = (updatedFields.kelurahan ?? updatedFields["Kelurahan/Desa"] ?? order?.alamatPenjemputan?.kelurahan ?? "").trim();
+      const rtRw = (updatedFields.rtRw ?? updatedFields["RT/RW"] ?? order?.alamatPenjemputan?.rtRw ?? "").trim();
+      const nomor = (updatedFields.nomorRumah ?? updatedFields["Nomor Rumah"] ?? order?.alamatPenjemputan?.nomor ?? "").trim();
+      const landmark = (updatedFields.patokan ?? updatedFields["Patokan"] ?? order?.alamatPenjemputan?.landmark ?? "").trim();
+      const mapsUrl = (updatedFields.linkLokasi ?? updatedFields["Link Lokasi"] ?? order?.alamatPenjemputan?.mapsUrl ?? "").trim();
+      const provinsi = (updatedFields.provinsi ?? updatedFields["Provinsi"] ?? (order?.alamatPenjemputan as any)?.provinsi ?? "").trim();
+
+      orderUpdates.alamatPenjemputan = {
+        detail: detail || "",
+        kota: kota || "",
+        kecamatan: kecamatan || "",
+        kelurahan: kelurahan || "",
+        rtRw: rtRw || "",
+        nomor: nomor || "",
+        landmark: landmark || "",
+        mapsUrl: mapsUrl || "",
+        ...(provinsi ? { provinsi } : {}),
+      } as any;
+      orderUpdates.alamatPengantaran = { ...orderUpdates.alamatPenjemputan } as any;
+      (orderUpdates as any).alamat = updatedFields["Alamat"] || [
+        detail,
+        nomor ? `No. ${nomor}` : "",
+        rtRw ? `RT/RW ${rtRw}` : "",
+        kelurahan ? `Kel. ${kelurahan}` : "",
+        kecamatan ? `Kec. ${kecamatan}` : "",
+        kota,
+        provinsi,
+      ].filter(Boolean).join(", ");
+    }
+
+    // 3. Rincian Keuangan & Komponen Biaya
+    if (updatedFields["Biaya Jasa"] !== undefined || updatedFields.biayaJasa !== undefined) {
+      const jasaVal = Number(updatedFields["Biaya Jasa"] ?? updatedFields.biayaJasa) || 0;
+      orderUpdates.biayaJasa = jasaVal;
+      (orderUpdates as any).biaya_jasa = jasaVal;
+    }
+    if (updatedFields["Biaya Antar Jemput"] !== undefined || updatedFields.biayaAntarJemput !== undefined) {
+      const antarVal = Number(updatedFields["Biaya Antar Jemput"] ?? updatedFields.biayaAntarJemput) || 0;
+      (orderUpdates as any).biayaAntarJemput = antarVal;
+      (orderUpdates as any).biaya_antar_jemput = antarVal;
+    }
+    if (updatedFields["Biaya Lainnya"] !== undefined || updatedFields.biayaLainnya !== undefined) {
+      const lainnyaVal = Number(updatedFields["Biaya Lainnya"] ?? updatedFields.biayaLainnya) || 0;
+      (orderUpdates as any).biayaLainnya = lainnyaVal;
+      (orderUpdates as any).biaya_lainnya = lainnyaVal;
+    }
+    if (updatedFields["Biaya Pokok Samsat"] !== undefined || updatedFields.biayaSamsat !== undefined || updatedFields.uangKeluar !== undefined) {
+      const samsatVal = Number(updatedFields["Biaya Pokok Samsat"] ?? updatedFields.biayaSamsat ?? updatedFields.uangKeluar) || 0;
+      (orderUpdates as any).biayaSamsat = samsatVal;
+      (orderUpdates as any).biaya_samsat = samsatVal;
+      (orderUpdates as any).uangKeluar = samsatVal;
+      (orderUpdates as any).isExplicitZero = samsatVal === 0;
+
+      const existingSwdkllj = Math.max(0, Number(order?.swdkllj ?? 0) || 0);
+      const existingDendaSwdkllj = Math.max(0, Number(order?.dendaSwdkllj ?? 0) || 0);
+      const existingSamsat = Number(
+        (order as any)?.biayaSamsat ?? (order as any)?.uangKeluar ?? 0
+      );
+      const hasExplicitPkbOrSwd =
+        updatedFields.pkb !== undefined || updatedFields.swdkllj !== undefined;
+
+      if (hasExplicitPkbOrSwd) {
+        if (updatedFields.pkb !== undefined) orderUpdates.pkb = Math.max(0, Number(updatedFields.pkb) || 0);
+        if (updatedFields.swdkllj !== undefined) orderUpdates.swdkllj = Math.max(0, Number(updatedFields.swdkllj) || 0);
+      } else if (samsatVal === existingSamsat && (order?.pkb !== undefined || existingSwdkllj > 0)) {
+        // Sales edit kept Biaya Pokok Samsat unchanged: never reset SWDKLLJ / PKB / Denda
+        if (order?.pkb !== undefined) orderUpdates.pkb = Number(order.pkb);
+        if (order?.swdkllj !== undefined) orderUpdates.swdkllj = existingSwdkllj;
+        if (order?.dendaSwdkllj !== undefined) orderUpdates.dendaSwdkllj = existingDendaSwdkllj;
+      } else if (samsatVal === 0) {
+        orderUpdates.pkb = 0;
+        orderUpdates.swdkllj = 0;
+        orderUpdates.dendaSwdkllj = 0;
+      } else if (existingSwdkllj > 0 && samsatVal >= existingSwdkllj) {
+        // Preserve configured SWDKLLJ component and assign remainder to PKB
+        orderUpdates.swdkllj = existingSwdkllj;
+        orderUpdates.dendaSwdkllj = existingDendaSwdkllj;
+        orderUpdates.pkb = Math.max(0, samsatVal - existingSwdkllj - existingDendaSwdkllj);
+      } else {
+        orderUpdates.pkb = samsatVal;
+        if (order?.swdkllj !== undefined && existingSwdkllj === 0) {
+          orderUpdates.swdkllj = 0;
+        }
+      }
+    }
+    if (updatedFields["Total Tagihan Konsumen"] !== undefined || updatedFields.totalTagihan !== undefined || updatedFields.totalBiaya !== undefined) {
+      const totalVal = Number(updatedFields["Total Tagihan Konsumen"] ?? updatedFields.totalTagihan ?? updatedFields.totalBiaya) || 0;
+      orderUpdates.totalEstimasi = totalVal;
+      (orderUpdates as any).totalBiaya = totalVal;
+      (orderUpdates as any).total_biaya = totalVal;
+      nextPayment.totalBiaya = totalVal;
+      nextPayment.totalEstimasi = totalVal;
+      paymentTouched = true;
+    }
+    if (updatedFields["Uang Masuk dari Konsumen"] !== undefined || updatedFields.uangMasuk !== undefined) {
+      const masukVal = Number(updatedFields["Uang Masuk dari Konsumen"] ?? updatedFields.uangMasuk) || 0;
+      (orderUpdates as any).uangMasuk = masukVal;
+      nextPayment.dibayar = masukVal;
+      const curTot = nextPayment.totalBiaya || Number(updatedFields["Total Tagihan Konsumen"]) || 0;
+      nextPayment.kurang = Math.max(0, curTot - masukVal);
+      paymentTouched = true;
+    }
+
+    if (updatedFields["Tanggal Uang Masuk"] !== undefined || updatedFields.tanggalUangMasuk !== undefined) {
+      const tglMasukRaw = updatedFields["Tanggal Uang Masuk"] || updatedFields.tanggalUangMasuk;
+      const tglMasukVal = toIsoCalendarDate(tglMasukRaw) || tglMasukRaw;
+      (orderUpdates as any).tanggalUangMasuk = tglMasukVal;
+      if (tglMasukVal) {
+        nextPayment.tanggalBayar = tglMasukVal;
+        paymentTouched = true;
+      }
+    }
+    if (updatedFields["Tanggal Uang Keluar"] !== undefined || updatedFields.tanggalPengeluaranSamsat !== undefined || updatedFields.tanggalUangKeluar !== undefined) {
+      const tglKeluarRaw = updatedFields["Tanggal Uang Keluar"] || updatedFields.tanggalPengeluaranSamsat || updatedFields.tanggalUangKeluar;
+      const tglKeluarVal = toIsoCalendarDate(tglKeluarRaw) || tglKeluarRaw;
+      (orderUpdates as any).tanggalPengeluaranSamsat = tglKeluarVal;
+      (orderUpdates as any).tanggalUangKeluar = tglKeluarVal;
+    }
+
+    // 4. Faktur, BPKB & Dokumen Fisik
+    const existingInvoiceNo = order?.payment?.invoiceNo || (order as any)?.noInvoice;
+    if (!existingInvoiceNo && (updatedFields["No Invoice"] !== undefined || updatedFields.noInvoice !== undefined)) {
+      const invVal = (updatedFields["No Invoice"] || updatedFields.noInvoice || "").trim();
+      if (invVal) {
+        (orderUpdates as any).noInvoice = invVal;
+        nextPayment.invoiceNo = invVal;
+        paymentTouched = true;
+      }
+    }
+    const skemaVal = updatedFields["Skema Pembayaran"] ?? updatedFields["Jenis Bayar"] ?? updatedFields.tipePembayaran;
+    if (skemaVal !== undefined && String(skemaVal).trim()) {
+      nextPayment.tipePembayaran = String(skemaVal).trim();
+      paymentTouched = true;
+    }
+    if (updatedFields.paymentMethodIdMasuk !== undefined && updatedFields.paymentMethodIdMasuk !== "__snapshot_masuk__") {
+      const pmMasuk = String(updatedFields.paymentMethodIdMasuk || "").trim();
+      (orderUpdates as any).paymentMethodIdMasuk = pmMasuk;
+      (orderUpdates as any).paymentMethodId = pmMasuk;
+      nextPayment.paymentMethodId = pmMasuk;
+      paymentTouched = true;
+    }
+    if (updatedFields.paymentMethodIdKeluar !== undefined && updatedFields.paymentMethodIdKeluar !== "__snapshot_keluar__") {
+      (orderUpdates as any).paymentMethodIdKeluar = String(updatedFields.paymentMethodIdKeluar || "").trim();
+    }
+    if (updatedFields["BPKB"] !== undefined || updatedFields["Dokumen BPKB"] !== undefined || updatedFields.bpkb !== undefined) {
+      const bpkbVal = updatedFields["BPKB"] || updatedFields["Dokumen BPKB"] || updatedFields.bpkb;
+      (orderUpdates as any).bpkb = bpkbVal;
+      (orderUpdates as any).dokumenBPKB = bpkbVal;
+      if (order?.clientDocuments) {
+        const isAda = bpkbVal === "Ada" ? "Sudah Tersedia" : "Belum Tersedia";
+        orderUpdates.clientDocuments = {
+          ...order.clientDocuments,
+          BPKB: {
+            ...(order.clientDocuments.BPKB || { name: "BPKB Asli" }),
+            status: isAda,
+          },
+        };
+      }
+    }
+    if (updatedFields["Status Pengerjaan"]) {
+      (orderUpdates as any).statusPengerjaan = updatedFields["Status Pengerjaan"];
+      (orderUpdates as any).salesSnapshotStatus = updatedFields["Status Pengerjaan"];
+    }
+    if (updatedFields["Tanda Terima"] !== undefined || updatedFields["Nomor Tanda Terima"] !== undefined) {
+      const ttVal = updatedFields["Tanda Terima"] || updatedFields["Nomor Tanda Terima"];
+      (orderUpdates as any).tandaTerima = ttVal;
+      (orderUpdates as any).nomorTandaTerima = ttVal;
+    }
+    if (updatedFields["TTB BPKB"] !== undefined || updatedFields["Nomor TTB BPKB"] !== undefined || updatedFields.ttbBPKB !== undefined) {
+      const ttbVal = updatedFields["TTB BPKB"] || updatedFields["Nomor TTB BPKB"] || updatedFields.ttbBPKB;
+      (orderUpdates as any).ttbBPKB = ttbVal;
+      (orderUpdates as any).nomorTTBBPKB = ttbVal;
+    }
+    if (updatedFields["Staf Pengirim"] !== undefined || updatedFields.stafPengirim !== undefined) {
+      (orderUpdates as any).stafPengirim = updatedFields["Staf Pengirim"] || updatedFields.stafPengirim;
+    }
+    if (updatedFields["Nama Penerima"] !== undefined || updatedFields.namaPenerima !== undefined || updatedFields["Nama Rekening Keluar"] !== undefined || updatedFields["Nama Rekening/Penerima"] !== undefined || updatedFields["Nama Pemilik Rekening Keluar"] !== undefined) {
+      const pname =
+        updatedFields["Nama Rekening Keluar"] ||
+        updatedFields["Nama Penerima"] ||
+        updatedFields.namaPenerima ||
+        updatedFields["Nama Rekening/Penerima"] ||
+        updatedFields["Nama Pemilik Rekening Keluar"];
+      (orderUpdates as any).namaPenerima = pname;
+      (orderUpdates as any).namaPenerimaKeluar = pname;
+      (orderUpdates as any).namaRekeningKeluar = pname;
+    }
+    if (updatedFields["Metode Pembayaran Masuk"] !== undefined || updatedFields.metodePembayaranMasuk !== undefined) {
+      const mMasuk = updatedFields["Metode Pembayaran Masuk"] || updatedFields.metodePembayaranMasuk;
+      (orderUpdates as any).metodePembayaranMasuk = mMasuk;
+      nextPayment.metodePembayaran = mMasuk;
+      paymentTouched = true;
+    }
+    if (updatedFields["Bank Uang Masuk"] !== undefined || updatedFields.bankUangMasuk !== undefined) {
+      const bMasuk = updatedFields["Bank Uang Masuk"] || updatedFields.bankUangMasuk;
+      (orderUpdates as any).bankUangMasuk = bMasuk;
+      nextPayment.namaBank = bMasuk;
+      paymentTouched = true;
+    }
+    if (updatedFields["Nomor Rekening Masuk"] !== undefined || updatedFields.noRekeningMasuk !== undefined) {
+      const rMasuk = updatedFields["Nomor Rekening Masuk"] || updatedFields.noRekeningMasuk;
+      (orderUpdates as any).noRekeningMasuk = rMasuk;
+      nextPayment.noRekening = rMasuk;
+      paymentTouched = true;
+    }
+    if (updatedFields["Nama Rekening Masuk"] !== undefined || updatedFields["Nama Pemilik Rekening Masuk"] !== undefined || updatedFields.namaRekeningMasuk !== undefined) {
+      const nmMasuk =
+        updatedFields["Nama Rekening Masuk"] ||
+        updatedFields["Nama Pemilik Rekening Masuk"] ||
+        updatedFields.namaRekeningMasuk;
+      (orderUpdates as any).namaRekeningMasuk = nmMasuk;
+      nextPayment.namaRekening = nmMasuk;
+      paymentTouched = true;
+    }
+    if (updatedFields["Metode Pembayaran Keluar"] !== undefined || updatedFields.metodePembayaranKeluar !== undefined) {
+      (orderUpdates as any).metodePembayaranKeluar = updatedFields["Metode Pembayaran Keluar"] || updatedFields.metodePembayaranKeluar;
+    }
+    if (updatedFields["Bank Uang Keluar"] !== undefined || updatedFields.bankUangKeluar !== undefined) {
+      (orderUpdates as any).bankUangKeluar = updatedFields["Bank Uang Keluar"] || updatedFields.bankUangKeluar;
+    }
+    if (updatedFields["Nomor Rekening Pengirim"] !== undefined || updatedFields.noRekeningPengirim !== undefined) {
+      const rekVal = updatedFields["Nomor Rekening Pengirim"] || updatedFields.noRekeningPengirim;
+      (orderUpdates as any).noRekeningPengirim = rekVal;
+      if (!nextPayment.noRekening) nextPayment.noRekening = rekVal;
+      paymentTouched = true;
+    }
+    if (updatedFields["Nomor Rekening Keluar"] !== undefined || updatedFields["Nomor Rekening Penerima"] !== undefined || updatedFields.noRekeningPenerima !== undefined) {
+      const rekKeluar =
+        updatedFields["Nomor Rekening Keluar"] ||
+        updatedFields["Nomor Rekening Penerima"] ||
+        updatedFields.noRekeningPenerima;
+      (orderUpdates as any).noRekeningPenerima = rekKeluar;
+      (orderUpdates as any).noRekeningKeluar = rekKeluar;
+    }
+    if (updatedFields["Keterangan"] !== undefined || updatedFields.catatanOrder !== undefined) {
+      const catVal = updatedFields["Keterangan"] || updatedFields.catatanOrder;
+      orderUpdates.catatanOrder = catVal;
+      (orderUpdates as any).catatan = catVal;
+    }
+    if (updatedFields["Keterangan Dokumen BPKB"] !== undefined || updatedFields.keteranganDokumenBPKB !== undefined) {
+      (orderUpdates as any).keteranganDokumenBPKB =
+        updatedFields["Keterangan Dokumen BPKB"] ?? updatedFields.keteranganDokumenBPKB ?? "";
+    }
+
+    // 5. Lampiran Dokumen Sync
+    if (Array.isArray(updatedFields.dokumenAwal) || Array.isArray(updatedFields.dokumenAkhir)) {
+      const docsAwal = Array.isArray(updatedFields.dokumenAwal) ? updatedFields.dokumenAwal : [];
+      const docsAkhir = Array.isArray(updatedFields.dokumenAkhir) ? updatedFields.dokumenAkhir : [];
+      const rekapDocs: any[] = [
+        ...docsAwal.map((d: any) => ({
+          id: d.id,
+          documentId: d.documentId || d.id,
+          orderId: orderNo,
+          phase: "BEFORE" as const,
+          documentType: "OTHER" as const,
+          label: d.customName || d.name || "Dokumen Masuk",
+          fileName: d.name || d.fileName,
+          originalName: d.originalName || d.name,
+          customName: d.customName,
+          fileType: (d.mimeType?.includes("pdf") || (d.name || "").toLowerCase().endsWith(".pdf")) ? "PDF" as const : "IMAGE" as const,
+          fileUrl: d.fileUrl || (d.id && !String(d.id).startsWith("doc-") ? `/api/documents/${d.id}/preview` : ""),
+          uploadedAt: d.createdAt || new Date().toISOString(),
+          uploadedBy: "Admin",
+        })),
+        ...docsAkhir.map((d: any) => ({
+          id: d.id,
+          documentId: d.documentId || d.id,
+          orderId: orderNo,
+          phase: "AFTER" as const,
+          documentType: "OTHER" as const,
+          label: d.customName || d.name || "Dokumen Keluar",
+          fileName: d.name || d.fileName,
+          originalName: d.originalName || d.name,
+          customName: d.customName,
+          fileType: (d.mimeType?.includes("pdf") || (d.name || "").toLowerCase().endsWith(".pdf")) ? "PDF" as const : "IMAGE" as const,
+          fileUrl: d.fileUrl || (d.id && !String(d.id).startsWith("doc-") ? `/api/documents/${d.id}/preview` : ""),
+          uploadedAt: d.createdAt || new Date().toISOString(),
+          uploadedBy: "Admin",
+        })),
+      ];
+      (orderUpdates as any).rekapDocuments = rekapDocs;
+      orderUpdates.rekapDocuments = rekapDocs;
+    }
+
+    if (paymentTouched) {
+      const sanitizedPayment = { ...nextPayment };
+      delete sanitizedPayment.nominalDibayarAwal;
+      delete sanitizedPayment.nominalPembayaranAwalTerkonfirmasi;
+      delete sanitizedPayment.isPaymentVerified;
+      delete sanitizedPayment.paymentRecords;
+      delete sanitizedPayment.settlementCondition;
+      delete sanitizedPayment.refundStatus;
+      delete sanitizedPayment.riwayatKoreksiPembayaran;
+      delete sanitizedPayment.verificationProof;
+      orderUpdates.payment = sanitizedPayment;
+    }
+
+    return orderUpdates;
+  }
+
+  private applyLinkedInvoiceAndDatasetUpdate(
+    category: PenjualanContractCategory,
+    id: number | string,
+    orderNo: string,
+    order: OperationalOrder | undefined,
+    updatedFields: Record<string, any>
+  ): void {
+    const linkedInv = this.invoices.find(
+      (i) =>
+        (i.orderNo && i.orderNo.trim().toUpperCase() === String(orderNo || "").trim().toUpperCase()) ||
+        (!i.orderNo &&
+          order?.payment?.invoiceNo &&
+          (i.invoice === order.payment.invoiceNo || i.invoiceNo === order.payment.invoiceNo))
+    );
+    if (linkedInv) {
+      if (updatedFields["Nama Customer"]) linkedInv.customer = updatedFields["Nama Customer"];
+      if (updatedFields["Plat No"]) linkedInv.nopol = updatedFields["Plat No"];
+      if (updatedFields["Jenis Pengurusan"]) linkedInv.jenisLayanan = updatedFields["Jenis Pengurusan"];
+      if (updatedFields["No Invoice"] || updatedFields.noInvoice) {
+        const newInvNo = updatedFields["No Invoice"] || updatedFields.noInvoice;
+        linkedInv.invoice = newInvNo;
+        linkedInv.invoiceNo = newInvNo;
+      }
+      if (updatedFields["Tanggal Masuk Berkas"]) linkedInv.tanggal = updatedFields["Tanggal Masuk Berkas"];
+      if (updatedFields["Total Tagihan Konsumen"] !== undefined) linkedInv.totalTagihan = Number(updatedFields["Total Tagihan Konsumen"]) || 0;
+      if (updatedFields["Biaya Pokok Samsat"] !== undefined) linkedInv.biayaSamsat = Number(updatedFields["Biaya Pokok Samsat"]) || 0;
+      if (updatedFields["Biaya Lainnya"] !== undefined) (linkedInv as any).biayaLainnya = Number(updatedFields["Biaya Lainnya"]) || 0;
+      if (updatedFields["Biaya Antar Jemput"] !== undefined) (linkedInv as any).biayaAntarJemput = Number(updatedFields["Biaya Antar Jemput"]) || 0;
+      if (updatedFields["Uang Masuk dari Konsumen"] !== undefined) {
+        const nextPaid = Number(updatedFields["Uang Masuk dari Konsumen"]) || 0;
+        linkedInv.terbayar = nextPaid;
+        linkedInv.dibayar = nextPaid;
+      }
+      const curPaid = Number(linkedInv.terbayar ?? linkedInv.dibayar ?? 0);
+      const curTotalTagihan = Number(linkedInv.totalTagihan || 0);
+      linkedInv.sisa = Math.max(0, curTotalTagihan - curPaid);
+      const nextOverpayment = Math.max(0, curPaid - curTotalTagihan);
+      linkedInv.overpayment = nextOverpayment;
+      linkedInv.refundStatus = nextOverpayment > 0
+        ? (linkedInv.refundStatus === "PROCESSED" ? "PROCESSED" : "PENDING")
+        : "NONE";
+      linkedInv.settlementCondition = nextOverpayment > 0
+        ? "OVERPAID"
+        : (curPaid >= curTotalTagihan && curTotalTagihan > 0 ? "BALANCED" : "UNDERPAID");
+      linkedInv.status = derivePaymentStatus(curTotalTagihan, curPaid);
+
+      const curProfitEval = resolveCanonicalInvoiceProfitAndHold({
+        totalTagihan: curTotalTagihan,
+        verifiedPaid: curPaid,
+        biayaSamsat: linkedInv.biayaSamsat || 0,
+        biayaLainnya: Number((linkedInv as any).biayaLainnya || 0),
+        isExplicitZero: Boolean((linkedInv as any).isExplicitZero || (linkedInv as any).isZeroCostPromotion),
+        isDraftEstimate: Boolean((linkedInv as any).isDraftEstimate),
+        isCostVerified: (linkedInv as any).isCostVerified,
+        costVerificationStatus: linkedInv.costVerificationStatus,
+        costClassification: linkedInv.costClassification,
+        costCompletenessStatus: (linkedInv as any).costCompletenessStatus,
+        profitStatus: linkedInv.profitStatus,
+      });
+      linkedInv.profit = curProfitEval.grossProfit;
+      linkedInv.profitStatus = curProfitEval.profitStatus as any;
+      if (updatedFields["Tanda Terima"]) linkedInv.tandaTerima = updatedFields["Tanda Terima"];
+      if (updatedFields["TTB BPKB"]) linkedInv.ttbBPKB = updatedFields["TTB BPKB"];
+    }
+
+    const dataset = this.contractDatasets[category];
+    if (dataset) {
+      const idx = dataset.findIndex((d: any) => d.id === id || d.orderNo === orderNo || d["Nomor Order"] === orderNo);
+      if (idx !== -1) {
+        dataset[idx] = {
+          ...dataset[idx],
+          ...updatedFields,
+        };
+      }
+    }
+  }
+
+  public updateContractData(
+    category: PenjualanContractCategory,
+    id: number | string,
+    updatedFields: Record<string, any>
+  ): boolean {
+    if (category === "belum-kurang-bayar" || category === "profit-terpending" || category === "cashback-terpending") {
+      const inv = this.invoices.find((i) => i.id === id || String(i.id) === String(id));
+      if (inv) {
+        if (updatedFields["Uang Masuk dari Konsumen"] !== undefined) {
+          const newPaid = Number(updatedFields["Uang Masuk dari Konsumen"]) || 0;
+          this.recordPayment(inv.id, newPaid - inv.terbayar);
+        } else {
+          if (updatedFields["Alasan"]) inv.alasanPending = updatedFields["Alasan"];
+          if (updatedFields["Jumlah Cashback"]) inv.cashback = Number(updatedFields["Jumlah Cashback"]) || 0;
+          this.notify();
+        }
+        return true;
+      }
+    }
+
+    // Check if updating a projected order (id starts with "ord:")
+    if (typeof id === "string" && id.startsWith("ord:")) {
+      const orderNo = id.slice(4);
+      const order = orderRepository.getByOrderNo(orderNo);
+      if (order) {
+        const orderUpdates = this.buildOrderUpdatesFromContractFields(order, orderNo, updatedFields);
+        if (orderUpdates.payment && order.payment) {
+          Object.assign(order.payment, orderUpdates.payment);
+        }
+        this.applyLinkedInvoiceAndDatasetUpdate(category, id, orderNo, order, updatedFields);
+        orderRepository.updateOrder(orderNo, orderUpdates);
+        this.notify();
+        return true;
+      }
+    }
+
+    const dataset = this.contractDatasets[category];
+    if (!dataset) return false;
+    const idx = dataset.findIndex((r) => r.id === id || String(r.id) === String(id));
+    if (idx === -1) return false;
+
+    dataset[idx] = { ...dataset[idx], ...updatedFields };
+
+    // Synchronize to matching invoice if present
+    const invoiceNo = dataset[idx]["No Invoice"];
+    const nopol = dataset[idx]["Plat No"];
+    const matchedInvoice = this.invoices.find((inv) => inv.invoice === invoiceNo || inv.nopol === nopol);
+
+    if (matchedInvoice && updatedFields["Uang Masuk dari Konsumen"] !== undefined) {
+      const newPaid = Number(updatedFields["Uang Masuk dari Konsumen"]) || 0;
+      this.recordPayment(matchedInvoice.id, newPaid - matchedInvoice.terbayar);
+    } else {
+      this.notify();
+    }
+
+    return true;
+  }
+
+  public async updateContractDataAsync(
+    category: PenjualanContractCategory,
+    id: number | string,
+    updatedFields: Record<string, any>
+  ): Promise<ContractMutationResult> {
+    if (category === "belum-kurang-bayar" || category === "profit-terpending" || category === "cashback-terpending") {
+      const ok = this.updateContractData(category, id, updatedFields);
+      return ok
+        ? { success: true }
+        : {
+            success: false,
+            error: {
+              code: "NOT_FOUND",
+              message: "Data penjualan tidak ditemukan. Data mungkin sudah dihapus atau berubah.",
+              statusCode: 404,
+            },
+          };
+    }
+
+    // Client-side validation for edited mandatory fields when provided
+    const custVal = updatedFields["Nama Customer"] ?? updatedFields["Customer"];
+    if (custVal !== undefined && !String(custVal).trim()) {
+      return {
+        success: false,
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "Gagal menyimpan data. Nama Customer wajib diisi.",
+          field: "customer",
+          statusCode: 400,
+        },
+      };
+    }
+    const plateVal = updatedFields["Plat No"] ?? updatedFields["Nomor Polisi"];
+    if (plateVal !== undefined && !String(plateVal).trim()) {
+      return {
+        success: false,
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "Gagal menyimpan data. Nomor Polisi wajib diisi lengkap.",
+          field: "nopol",
+          statusCode: 400,
+        },
+      };
+    }
+    const serviceVal = updatedFields["Jenis Pengurusan"] ?? updatedFields["Layanan"];
+    if (serviceVal !== undefined && !String(serviceVal).trim()) {
+      return {
+        success: false,
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "Gagal menyimpan data. Jenis Pengurusan wajib diisi.",
+          field: "layanan",
+          statusCode: 400,
+        },
+      };
+    }
+    const phoneVal = updatedFields["Nomor HP"] ?? updatedFields["No HP"] ?? updatedFields.phone;
+    if (phoneVal !== undefined) {
+      const phoneDigits = String(phoneVal).replace(/[^0-9]/g, "");
+      if (!String(phoneVal).trim() || phoneDigits.length < 9) {
+        return {
+          success: false,
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Gagal menyimpan data. Nomor HP / WhatsApp wajib diisi (minimal 9 digit angka).",
+            field: "nomorHP",
+            statusCode: 400,
+          },
+        };
+      }
+    }
+
+    const isOrderRow = typeof id === "string" && (id.startsWith("ord:") || id.toUpperCase().startsWith("ORD-"));
+    if (isOrderRow) {
+      const orderNo = String(id).startsWith("ord:") ? String(id).slice(4) : String(id);
+      const order =
+        (typeof orderRepository.getSalesOrderByNo === "function"
+          ? orderRepository.getSalesOrderByNo(orderNo)
+          : undefined) || orderRepository.getByOrderNo(orderNo);
+      const orderUpdates = this.buildOrderUpdatesFromContractFields(order, orderNo, updatedFields);
+
+      try {
+        const ok =
+          typeof orderRepository.updateOrderAsync === "function"
+            ? await orderRepository.updateOrderAsync(orderNo, orderUpdates)
+            : orderRepository.updateOrder(orderNo, orderUpdates);
+
+        if (!ok) {
+          return {
+            success: false,
+            error: {
+              code: "NOT_FOUND",
+              message: "Data penjualan tidak ditemukan. Data mungkin sudah dihapus atau berubah.",
+              statusCode: 404,
+            },
+          };
+        }
+
+        // Link uploaded documents cleanly after order update succeeds
+        const docsToLink = [
+          ...(Array.isArray(updatedFields.dokumenAwal) ? updatedFields.dokumenAwal : []),
+          ...(Array.isArray(updatedFields.dokumenAkhir) ? updatedFields.dokumenAkhir : []),
+        ];
+        for (const doc of docsToLink) {
+          const docId = doc?.documentId || doc?.id;
+          if (docId && !/^doc-\d+-/i.test(String(docId))) {
+            await documentRepository.linkOrder?.(docId, orderNo).catch(() => {});
+          }
+        }
+
+        // Only update local linked invoice & contract datasets after server confirmation
+        const confirmedOrder =
+          (typeof orderRepository.getSalesOrderByNo === "function"
+            ? orderRepository.getSalesOrderByNo(orderNo)
+            : undefined) ||
+          orderRepository.getByOrderNo(orderNo) ||
+          order;
+        this.applyLinkedInvoiceAndDatasetUpdate(category, id, orderNo, confirmedOrder, updatedFields);
+        this.notify();
+        return { success: true };
+      } catch (err: any) {
+        return {
+          success: false,
+          error: {
+            code:
+              err?.code ||
+              (err?.statusCode === 404
+                ? "NOT_FOUND"
+                : err?.statusCode === 403
+                ? "FORBIDDEN"
+                : err?.statusCode === 401
+                ? "UNAUTHENTICATED"
+                : err?.statusCode === 409
+                ? "DUPLICATE_RECORD"
+                : err?.statusCode === 422
+                ? "CONFLICT"
+                : err?.statusCode === 400
+                ? "VALIDATION_ERROR"
+                : err?.statusCode === 0
+                ? "NETWORK_ERROR"
+                : "SERVER_ERROR"),
+            message: err?.detail || err?.message || "Gagal memperbarui data penjualan di server.",
+            field: err?.field,
+            statusCode: err?.statusCode,
+          },
+        };
+      }
+    }
+
+    const dataset = this.contractDatasets[category];
+    if (!dataset) {
+      return {
+        success: false,
+        error: {
+          code: "NOT_FOUND",
+          message: "Data penjualan tidak ditemukan. Data mungkin sudah dihapus atau berubah.",
+          statusCode: 404,
+        },
+      };
+    }
+    const idx = dataset.findIndex((r) => r.id === id || String(r.id) === String(id));
+    if (idx === -1) {
+      return {
+        success: false,
+        error: {
+          code: "NOT_FOUND",
+          message: "Data penjualan tidak ditemukan. Data mungkin sudah dihapus atau berubah.",
+          statusCode: 404,
+        },
+      };
+    }
+
+    const ok = this.updateContractData(category, id, updatedFields);
+    return ok
+      ? { success: true }
+      : {
+          success: false,
+          error: {
+            code: "SERVER_ERROR",
+            message: "Gagal memperbarui data penjualan.",
+            statusCode: 500,
+          },
+        };
+  }
+
+  public preserveOrderInContractDataset(order: any): void {
+    if (!order) return;
+    try {
+      const cat = resolveOrderSalesCategory(order.layanan);
+      const row = projectOrderToContractRow(order, this.invoices.find((i) => i.orderNo === order.orderNo));
+      if (this.contractDatasets[cat]) {
+        const idx = this.contractDatasets[cat].findIndex(
+          (r: any) => r["Nomor Order"] === order.orderNo || r.orderNo === order.orderNo || r.id === `ord:${order.orderNo}`
+        );
+        if (idx !== -1) {
+          this.contractDatasets[cat][idx] = { ...this.contractDatasets[cat][idx], ...row };
+        } else {
+          this.contractDatasets[cat].push(row);
+        }
+        this.notify();
+      }
+    } catch {
+      // safe fallback
+    }
+  }
+
+  private validateAndParseOperationalContractRow(
+    row: any,
+    defaultLayanan: string
+  ):
+    | {
+        ok: true;
+        customer: string;
+        nopol: string;
+        layanan: string;
+        phone: string;
+        uangMasuk: number;
+        uangKeluar: number;
+        hasExplicitBiayaSamsat: boolean;
+        biayaJasa: number;
+        hasExplicitBiayaJasa: boolean;
+        biayaAntarJemput: number;
+        biayaLainnya: number;
+        totalTagihan: number;
+        metodePembayaranMasuk: string;
+        bankUangMasuk: string;
+        skemaPembayaran: string;
+        paymentMethodIdMasuk: string | undefined;
+      }
+    | { ok: false; error: { code: string; message: string; field?: string; statusCode: number } } {
+    const customer = String(row?.["Nama Customer"] || row?.customer || "").trim();
+    const nopol = String(row?.["Plat No"] || row?.nopol || "").trim();
+    const layanan = String(row?.["Jenis Pengurusan"] || row?.layanan || defaultLayanan).trim();
+    const phone = String(row?.["Nomor HP"] || row?.["No HP"] || row?.nomorHP || row?.phone || "").trim();
+    const phoneDigits = phone.replace(/[^0-9]/g, "");
+
+    if (!customer) {
+      return {
+        ok: false,
+        error: { code: "VALIDATION_ERROR", message: "Gagal menyimpan data. Nama Customer wajib diisi.", field: "customer", statusCode: 400 },
+      };
+    }
+    if (!nopol || nopol === "-") {
+      return {
+        ok: false,
+        error: { code: "VALIDATION_ERROR", message: "Gagal menyimpan data. Nomor Polisi wajib diisi lengkap.", field: "nopol", statusCode: 400 },
+      };
+    }
+    if (!layanan) {
+      return {
+        ok: false,
+        error: { code: "VALIDATION_ERROR", message: "Gagal menyimpan data. Jenis Pengurusan wajib diisi.", field: "layanan", statusCode: 400 },
+      };
+    }
+    if (!phone || phoneDigits.length < 9 || phone === "081200000000") {
+      return {
+        ok: false,
+        error: { code: "VALIDATION_ERROR", message: "Gagal menyimpan data. Nomor HP / WhatsApp wajib diisi (minimal 9 digit angka).", field: "nomorHP", statusCode: 400 },
+      };
+    }
+
+    const rawUangMasuk = row?.["Uang Masuk dari Konsumen"] ?? row?.uangMasuk;
+    const uangMasuk = rawUangMasuk === undefined || rawUangMasuk === null || String(rawUangMasuk).trim() === "" ? 0 : Number(rawUangMasuk);
+    if (!Number.isFinite(uangMasuk) || uangMasuk < 0) {
+      return {
+        ok: false,
+        error: { code: "VALIDATION_ERROR", message: "Nominal Uang Masuk tidak boleh negatif atau tidak valid.", field: "uangMasuk", statusCode: 400 },
+      };
+    }
+
+    const parseOptionalCost = (raw: unknown): { ok: true; value: number } | { ok: false } => {
+      if (raw === undefined || raw === null || String(raw).trim() === "") return { ok: true, value: 0 };
+      const num = Number(raw);
+      if (!Number.isFinite(num) || num < 0) return { ok: false };
+      return { ok: true, value: num };
+    };
+
+    const hasExplicitBiayaSamsat =
+      row?.["Biaya Pokok Samsat"] !== undefined ||
+      row?.["Uang Keluar dari Biro Jasa"] !== undefined ||
+      row?.biayaPokokSamsat !== undefined ||
+      row?.biayaSamsat !== undefined ||
+      row?.uangKeluar !== undefined;
+    const parsedUangKeluar = parseOptionalCost(
+      row?.["Biaya Pokok Samsat"] ??
+        row?.["Uang Keluar dari Biro Jasa"] ??
+        row?.biayaPokokSamsat ??
+        row?.biayaSamsat ??
+        row?.uangKeluar
+    );
+    const hasExplicitBiayaJasa = row?.["Biaya Jasa"] !== undefined || row?.biayaJasa !== undefined;
+    const parsedBiayaJasa = parseOptionalCost(row?.["Biaya Jasa"] ?? row?.biayaJasa);
+    const parsedBiayaAntarJemput = parseOptionalCost(row?.["Biaya Antar Jemput"] ?? row?.biayaAntarJemput);
+    const parsedBiayaLainnya = parseOptionalCost(row?.["Biaya Lainnya"] ?? row?.biayaLainnya);
+
+    if (!parsedUangKeluar.ok || !parsedBiayaJasa.ok || !parsedBiayaAntarJemput.ok || !parsedBiayaLainnya.ok) {
+      return {
+        ok: false,
+        error: { code: "VALIDATION_ERROR", message: "Komponen biaya tidak valid atau bernilai negatif.", field: "totalTagihan", statusCode: 400 },
+      };
+    }
+    const uangKeluar = parsedUangKeluar.value;
+    const biayaJasa = parsedBiayaJasa.value;
+    const biayaAntarJemput = parsedBiayaAntarJemput.value;
+    const biayaLainnya = parsedBiayaLainnya.value;
+
+    // Fail-closed Total Tagihan resolution (ZERO hardcoded 1500000 fallback)
+    const rawExplicitTotal =
+      row?.["Total Tagihan Konsumen"] !== undefined
+        ? row["Total Tagihan Konsumen"]
+        : row?.totalTagihan !== undefined
+        ? row.totalTagihan
+        : row?.["Harga Jual"] !== undefined
+        ? row["Harga Jual"]
+        : row?.hargaJual;
+
+    let totalTagihan = 0;
+    if (rawExplicitTotal !== undefined && rawExplicitTotal !== null && String(rawExplicitTotal).trim() !== "") {
+      const parsedTotal = Number(rawExplicitTotal);
+      if (!Number.isFinite(parsedTotal) || parsedTotal <= 0) {
+        return {
+          ok: false,
+          error: { code: "VALIDATION_ERROR", message: "Total Tagihan Konsumen harus berupa angka lebih dari 0.", field: "totalTagihan", statusCode: 400 },
+        };
+      }
+      totalTagihan = parsedTotal;
+    } else {
+      const componentSum = uangKeluar + biayaJasa + biayaAntarJemput + biayaLainnya;
+      if (!Number.isFinite(componentSum) || componentSum <= 0) {
+        return {
+          ok: false,
+          error: { code: "VALIDATION_ERROR", message: "Total Tagihan Konsumen wajib diisi (> 0) atau lengkapi rincian komponen biaya.", field: "totalTagihan", statusCode: 400 },
+        };
+      }
+      totalTagihan = componentSum;
+    }
+
+    // Fail-closed Payment Method / Bank resolution (ZERO fabricated "BCA" fallback)
+    const paymentMethodIdMasuk = row?.paymentMethodIdMasuk || row?.paymentMethodId || undefined;
+    const rawJenisBayar = String(row?.["Jenis Bayar"] || "").trim();
+    const isJenisBayarScheme = /bayar di (awal|akhir)|tempo/i.test(rawJenisBayar);
+    const rawMetode = String(
+      row?.["Metode Pembayaran Masuk"] ||
+        row?.["Metode Pembayaran"] ||
+        row?.metodePembayaran ||
+        (!isJenisBayarScheme ? rawJenisBayar : "") ||
+        ""
+    ).trim();
+    const rawBank = String(row?.["Bank Uang Masuk"] || row?.bankUangMasuk || row?.namaBank || "").trim();
+    const skemaPembayaran = String(
+      row?.["Skema Pembayaran"] ||
+        (isJenisBayarScheme ? rawJenisBayar : "") ||
+        (uangMasuk > 0 ? "Bayar di Awal" : "Bayar di Akhir")
+    ).trim();
+
+    if (uangMasuk > 0) {
+      if (!paymentMethodIdMasuk && !rawMetode && !rawBank) {
+        return {
+          ok: false,
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Metode pembayaran atau rekening tujuan wajib dipilih untuk transaksi dengan pembayaran awal.",
+            field: "metodePembayaranMasuk",
+            statusCode: 400,
+          },
+        };
+      }
+      const isCashMethod =
+        /^(cash|tunai|kas kantor)$/i.test(rawMetode) || /^(cash|tunai|kas kantor)$/i.test(rawBank);
+      const hasSpecificTransferBankInMethod =
+        /^transfer\s+[a-z0-9]/i.test(rawMetode) && !/^transfer\s+bank$/i.test(rawMetode);
+      if (!isCashMethod && !paymentMethodIdMasuk && !rawBank && !hasSpecificTransferBankInMethod) {
+        return {
+          ok: false,
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Bank / rekening tujuan uang masuk wajib dipilih secara eksplisit untuk pembayaran transfer.",
+            field: "bankUangMasuk",
+            statusCode: 400,
+          },
+        };
+      }
+      const isCashFinal = isCashMethod;
+      return {
+        ok: true,
+        customer,
+        nopol,
+        layanan,
+        phone,
+        uangMasuk,
+        uangKeluar,
+        hasExplicitBiayaSamsat,
+        biayaJasa,
+        hasExplicitBiayaJasa,
+        biayaAntarJemput,
+        biayaLainnya,
+        totalTagihan,
+        metodePembayaranMasuk: rawMetode || (isCashFinal ? "Cash" : rawBank ? "Transfer Bank" : ""),
+        bankUangMasuk: isCashFinal ? "" : rawBank,
+        skemaPembayaran,
+        paymentMethodIdMasuk,
+      };
+    }
+
+    // Bayar di Akhir (uangMasuk === 0): payment method & bank may remain empty cleanly
+    return {
+      ok: true,
+      customer,
+      nopol,
+      layanan,
+      phone,
+      uangMasuk: 0,
+      uangKeluar,
+      hasExplicitBiayaSamsat,
+      biayaJasa,
+      hasExplicitBiayaJasa,
+      biayaAntarJemput,
+      biayaLainnya,
+      totalTagihan,
+      metodePembayaranMasuk: rawMetode,
+      bankUangMasuk: rawBank,
+      skemaPembayaran,
+      paymentMethodIdMasuk,
+    };
+  }
+
+  public addContractData(category: PenjualanContractCategory, rows: any[]): boolean {
+    const isOperational = [
+      "perpanjangan-1-tahun",
+      "perpanjangan-5-tahun",
+      "mutasi-asal",
+      "mutasi-antar-daerah",
+      "balik-nama",
+      "tarik-berkas",
+      "duplikat-stnk",
+      "mutasi-ld",
+      "mutasi-as",
+      "bbn",
+      "perpanjangan-pajak",
+      "lain-lain",
+      "lainnya",
+    ].includes(category);
+
+    if (isOperational) {
+      if (!rows || rows.length === 0) return false;
+
+      const resolveSyncDefaultLayanan = (cat: PenjualanContractCategory) =>
+        cat === "perpanjangan-1-tahun" || cat === "perpanjangan-pajak"
+          ? "Perpanjangan 1 Tahun"
+          : cat === "perpanjangan-5-tahun"
+          ? "Perpanjangan 5 Tahun"
+          : cat === "mutasi-asal" || cat === "mutasi-as"
+          ? "Mutasi Asal Samsat"
+          : cat === "mutasi-antar-daerah" || cat === "mutasi-ld"
+          ? "Mutasi Antar Daerah"
+          : cat === "balik-nama" || cat === "bbn"
+          ? "Balik Nama"
+          : cat === "tarik-berkas" || cat === "lain-lain"
+          ? "Tarik Berkas"
+          : cat === "duplikat-stnk"
+          ? "Duplikat STNK"
+          : "Perpanjangan 1 Tahun";
+
+      const defaultLayanan = resolveSyncDefaultLayanan(category);
+
+      // 1. Validate EVERY row fail-closed BEFORE any order/invoice/ledger creation (zero partial write)
+      const parsedRows: Array<Extract<ReturnType<FinanceStore["validateAndParseOperationalContractRow"]>, { ok: true }> & { raw: any }> = [];
+      for (const row of rows) {
+        const check = this.validateAndParseOperationalContractRow(row, defaultLayanan);
+        if (!check.ok) {
+          console.warn("[FinanceStore] addContractData validation failed (fail-closed):", check.error.message, row);
+          return false;
+        }
+        parsedRows.push({ ...check, raw: row });
+      }
+
+      // 2. Create canonical orders using validated parsed values
+      for (const parsed of parsedRows) {
+        const {
+          raw: row,
+          customer,
+          nopol,
+          layanan,
+          phone,
+          uangMasuk,
+          uangKeluar,
+          biayaJasa,
+          biayaAntarJemput,
+          biayaLainnya,
+          totalTagihan,
+          metodePembayaranMasuk,
+          bankUangMasuk,
+        } = parsed;
+        const alamat = (row["Alamat"] || row.alamat || "").trim();
+        const namaPemilik = (row["Nama Pemilik (STNK/BPKB)"] || row["Nama"] || row.namaPemilik || "").trim();
+        const samsat = (
+          row["Samsat"] ||
+          row.samsat ||
+          systemSettingsStore.getOperationalDefaults().defaultSamsatWilayah
+        ).trim();
+        const r4r2 = row["R4 / R2"] || row.r4r2;
+        const jenisKendaraan = r4r2 === "R2" ? "Motor" : "Mobil";
+        const rowProfitEval = resolveCanonicalInvoiceProfitAndHold({
+          totalTagihan,
+          verifiedPaid: uangMasuk,
+          biayaSamsat: uangKeluar,
+          biayaLainnya,
+          isExplicitZero: Boolean(row.isExplicitZero || row.isZeroCostPromotion),
+          isDraftEstimate: Boolean(row.isDraftEstimate),
+          isCostVerified: row.isCostVerified,
+          costVerificationStatus: row.costVerificationStatus,
+          costClassification: row.costClassification,
+          costCompletenessStatus: row.costCompletenessStatus,
+        });
+        const profit = Number(row["Profit"] !== undefined ? row["Profit"] : (row.profit !== undefined ? row.profit : rowProfitEval.grossProfit));
+        const cashback = Math.max(0, uangMasuk - totalTagihan);
+        const bpkb = row["BPKB"] || row.bpkb || "Ada";
+        const isMutasiLD = category === "mutasi-ld" || category === "mutasi-antar-daerah";
+        const namaPenerimaKeluar = (row["Nama Rekening Keluar"] || row["Nama Rekening/Penerima"] || row["Nama Pemilik Rekening Keluar"] || row.namaPenerimaKeluar || row["Nama Penerima"] || row.namaPenerima || "").trim();
+        const stafPengirim = (row["Staf Pengirim"] || row.stafPengirim || "").trim();
+        const namaPenerima = (row["Nama Penerima"] || row.namaPenerima || namaPenerimaKeluar || "").trim();
+        const noRekeningPengirim = (row["Nomor Rekening Pengirim"] || row.noRekeningPengirim || row["Nomor Rekening Masuk"] || row.noRekeningMasuk || "").trim();
+        const noRekeningPenerima = (row["Nomor Rekening Keluar"] || row["Nomor Rekening Penerima"] || row.noRekeningPenerima || row.noRekeningKeluar || "").trim();
+        const bankUangKeluar = row["Bank Uang Keluar"] || "";
+        const metodePembayaranKeluar = row["Metode Pembayaran Keluar"] || "";
+        const noRekeningMasuk = noRekeningPengirim || row["Nomor Rekening Masuk"] || "";
+        const namaRekeningMasuk = row["Nama Rekening Masuk"] || row["Nama Pemilik Rekening Masuk"] || "";
+
+        // Structured Address with backward-compatible single string
+        const structuredAddr = row.alamatTerstruktur || {
+          detail: (row.detailAlamat || row["Detail Alamat"] || alamat || "").trim(),
+          kota: (row.kota || row["Kota/Kabupaten"] || samsat || "").trim(),
+          kecamatan: (row.kecamatan || row["Kecamatan"] || "").trim(),
+          kelurahan: (row.kelurahan || row["Kelurahan/Desa"] || "").trim(),
+          rtRw: (row.rtRw || row["RT/RW"] || "").trim(),
+          nomor: (row.nomorRumah || row["Nomor Rumah"] || "").trim(),
+          landmark: (row.patokan || row["Patokan"] || "").trim(),
+          mapsUrl: (row.linkLokasi || row["Link Lokasi"] || "").trim(),
+        };
+
+        const fullAlamat = (row["Alamat"] || row.alamat || [
+          structuredAddr.detail,
+          structuredAddr.nomor ? `No. ${structuredAddr.nomor}` : "",
+          structuredAddr.rtRw ? `RT/RW ${structuredAddr.rtRw}` : "",
+          structuredAddr.kelurahan ? `Kel. ${structuredAddr.kelurahan}` : "",
+          structuredAddr.kecamatan ? `Kec. ${structuredAddr.kecamatan}` : "",
+          structuredAddr.kota,
+        ].filter(Boolean).join(", ")).trim();
+
+        // Extract and map Dokumen Awal & Dokumen Akhir to canonical RekapDocument
+        const dokumenAwal = Array.isArray(row.dokumenAwal) ? row.dokumenAwal : [];
+        const dokumenAkhir = Array.isArray(row.dokumenAkhir) ? row.dokumenAkhir : [];
+        const rekapDocs: any[] = [
+          ...dokumenAwal.map((d: any) => ({
+            id: d.id || `doc-awal-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+            orderId: "",
+            phase: "BEFORE" as const,
+            documentType: "OTHER" as const,
+            label: d.originalName || d.name || "Dokumen Awal",
+            fileType: (d.mimeType?.includes("pdf") || (d.originalName || d.name || "").toLowerCase().endsWith(".pdf")) ? "PDF" as const : "IMAGE" as const,
+            fileUrl: d.fileUrl || (d.id ? `/api/documents/${d.id}/preview` : ""),
+            uploadedAt: d.createdAt || new Date().toISOString(),
+            uploadedBy: "Admin",
+            documentId: d.id,
+          })),
+          ...dokumenAkhir.map((d: any) => ({
+            id: d.id || `doc-akhir-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+            orderId: "",
+            phase: "AFTER" as const,
+            documentType: "OTHER" as const,
+            label: d.originalName || d.name || "Dokumen Akhir",
+            fileType: (d.mimeType?.includes("pdf") || (d.originalName || d.name || "").toLowerCase().endsWith(".pdf")) ? "PDF" as const : "IMAGE" as const,
+            fileUrl: d.fileUrl || (d.id ? `/api/documents/${d.id}/preview` : ""),
+            uploadedAt: d.createdAt || new Date().toISOString(),
+            uploadedBy: "Admin",
+            documentId: d.id,
+          })),
+        ];
+
+        const statusPengerjaan = row["Status Pengerjaan"] || row.statusPengerjaan || (isMutasiLD ? "Pending" : "Dalam Proses");
+        const isSelesai = statusPengerjaan === "Selesai";
+        const kepemilikanKendaraan = row["Status Kepemilikan"] || row.kepemilikanKendaraan || "Pribadi";
+        const noInvoice = row["No Invoice"] !== undefined ? row["No Invoice"] : (isMutasiLD ? "" : (row.invoiceNo || ""));
+        const tandaTerima = row["Tanda Terima"] !== undefined ? row["Tanda Terima"] : (isMutasiLD ? "" : "-");
+        const ttbBPKB = row["TTB BPKB"] !== undefined ? row["TTB BPKB"] : (isMutasiLD ? "" : (bpkb === "Ada" ? "-" : "-"));
+        const bpkbVal = row["BPKB"] !== undefined ? row["BPKB"] : (isMutasiLD ? "" : bpkb);
+        const statusBPKBVal = row["Status BPKB"] !== undefined ? row["Status BPKB"] : (isMutasiLD ? "" : "-");
+        const statusPembayaranVal = uangMasuk >= totalTagihan && totalTagihan > 0
+          ? (uangMasuk > totalTagihan ? "Kelebihan Bayar" : "Lunas")
+          : uangMasuk > 0 ? "Kurang Bayar" : "Belum Bayar";
+
+        if (this.orderCreator) {
+          const res = this.orderCreator({
+            orderNo: row["Nomor Order"] || row.orderNo,
+            tanggalMasukBerkas: row["Tanggal Masuk Berkas"] || row.tanggalMasukBerkas,
+            tanggalUangMasuk: row["Tanggal Uang Masuk"] || row.tanggalUangMasuk,
+            catatanOrder: row["Keterangan"] || row.catatan || row.catatanOrder,
+            customer,
+            nopol,
+            layanan,
+            namaPemilik,
+            nomorHP: phone,
+            alamat: fullAlamat,
+            wilayahSamsatAsal: samsat,
+            wilayahSamsatTujuan: row["Samsat Tujuan"] || "-",
+            jenisKendaraan,
+            biayaJasa: biayaJasa || profit,
+            biayaAntarJemput,
+            biayaLainnya,
+            totalEstimasi: totalTagihan,
+            uangMasuk,
+            uangKeluar,
+            r4r2,
+            bpkb: bpkbVal,
+            statusBPKB: statusBPKBVal,
+            noInvoice,
+            invoiceNo: noInvoice,
+            tandaTerima,
+            ttbBPKB,
+            statusPengerjaan,
+            salesSnapshotStatus: statusPengerjaan,
+            statusKepemilikan: kepemilikanKendaraan,
+            statusPembayaran: statusPembayaranVal,
+            currentStep: isSelesai ? 8 : 1,
+            currentStageName: isSelesai ? "Dokumen Telah Diterima" : "Verifikasi",
+            isArchived: isMutasiLD && isSelesai,
+            rekapDocuments: rekapDocs,
+            namaPenerimaKeluar,
+            namaRekeningKeluar: namaPenerimaKeluar,
+            namaPemilikRekeningKeluar: namaPenerimaKeluar,
+            bankUangKeluar,
+            metodePembayaranKeluar,
+            tanggalPengeluaranSamsat: row["Tanggal Uang Keluar"] || "",
+            metodePembayaranMasuk,
+            bankUangMasuk,
+            noRekeningMasuk,
+            namaRekeningMasuk,
+            stafPengirim,
+            namaPenerima,
+            noRekeningPengirim,
+            noRekeningPenerima,
+            noRekeningKeluar: noRekeningPenerima,
+          });
+          if (res === false) return false;
+          if (res && typeof res === "object" && res.orderNo) {
+            const finalOrderNo = res.orderNo;
+            [...dokumenAwal, ...dokumenAkhir].forEach((doc: any) => {
+              if (doc.id) {
+                documentRepository.linkOrder?.(doc.id, finalOrderNo).catch(() => {});
+              }
+            });
+
+            (res as any).salesSnapshotStatus = statusPengerjaan;
+            (res as any).statusPengerjaan = statusPengerjaan;
+            (res as any).statusPembayaran = res.payment?.statusPembayaran || statusPembayaranVal;
+            (res as any).tandaTerima = tandaTerima;
+            (res as any).ttbBPKB = ttbBPKB;
+            (res as any).noInvoice = noInvoice;
+            (res as any).bpkb = bpkbVal;
+            (res as any).statusBPKB = statusBPKBVal;
+            (res as any).kepemilikanKendaraan = kepemilikanKendaraan;
+            (res as any).alamat = fullAlamat;
+            (res as any).uangMasuk = uangMasuk;
+            (res as any).uangKeluar = uangKeluar;
+            (res as any).biayaSamsat = uangKeluar;
+            (res as any).biayaJasa = biayaJasa || profit;
+            (res as any).biayaAntarJemput = biayaAntarJemput;
+            (res as any).biayaLainnya = biayaLainnya;
+            (res as any).namaPenerimaKeluar = namaPenerimaKeluar;
+            (res as any).namaRekeningKeluar = namaPenerimaKeluar;
+            (res as any).namaPemilikRekeningKeluar = namaPenerimaKeluar;
+            (res as any).stafPengirim = stafPengirim;
+            (res as any).namaPenerima = namaPenerima;
+            (res as any).noRekeningPengirim = noRekeningPengirim;
+            (res as any).noRekeningMasuk = noRekeningMasuk;
+            (res as any).namaRekeningMasuk = namaRekeningMasuk;
+            (res as any).noRekeningPenerima = noRekeningPenerima;
+            (res as any).noRekeningKeluar = noRekeningPenerima;
+            (res as any).bankUangKeluar = bankUangKeluar;
+            (res as any).metodePembayaranKeluar = metodePembayaranKeluar;
+            (res as any).metodePembayaranMasuk = metodePembayaranMasuk;
+            (res as any).bankUangMasuk = bankUangMasuk;
+            (res as any).tanggalPengeluaranSamsat = row["Tanggal Uang Keluar"] || "";
+
+            if (isMutasiLD) {
+              if (isSelesai) {
+                res.currentStep = 8;
+                res.currentStageName = "Dokumen Telah Diterima";
+                res.isArchived = true;
+                orderRepository.archiveOrder?.(finalOrderNo);
+              } else {
+                res.currentStep = 1;
+                res.currentStageName = "Verifikasi";
+                res.isArchived = false;
+              }
+            }
+
+            if (res.alamatPenjemputan) {
+              res.alamatPenjemputan = {
+                kota: structuredAddr.kota,
+                kecamatan: structuredAddr.kecamatan,
+                kelurahan: structuredAddr.kelurahan,
+                detail: structuredAddr.detail,
+                rtRw: structuredAddr.rtRw,
+                nomor: structuredAddr.nomor,
+                landmark: structuredAddr.landmark,
+                mapsUrl: structuredAddr.mapsUrl,
+              };
+            }
+            if (res.alamatPengantaran) {
+              res.alamatPengantaran = { ...res.alamatPenjemputan };
+            }
+
+            const mutableUpdates: any = {
+              alamatPenjemputan: res.alamatPenjemputan,
+              alamatPengantaran: res.alamatPengantaran,
+              salesSnapshotStatus: statusPengerjaan,
+              catatanOrder: res.catatanOrder,
+            };
+            orderRepository.updateOrder?.(finalOrderNo, mutableUpdates);
+          }
+        } else {
+          // Direct canonical creation fallback if orderCreator not yet wired
+          const allOrders = [
+            ...orderRepository.getAllFlat(),
+            ...(typeof orderRepository.getArchivedOrders === "function" ? orderRepository.getArchivedOrders() : [])
+          ];
+          const existingNums = allOrders
+            .map((o) => parseInt((o.orderNo || "").replace(/\D/g, ""), 10))
+            .filter((n) => !isNaN(n));
+          const nextOrderNum = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 101;
+          const orderNo = `ORD-${String(nextOrderNum).padStart(4, "0")}`;
+          const clientRequestId = `req-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+          const totalEst = totalTagihan;
+          const tandaTerima = row["Tanda Terima"] !== undefined ? row["Tanda Terima"] : (isMutasiLD ? "" : `TT-${orderNo}`);
+          const ttbBPKB = row["TTB BPKB"] !== undefined ? row["TTB BPKB"] : (isMutasiLD ? "" : (bpkb === "Ada" ? `TTB-${orderNo}` : "-"));
+          const noInvoice = row["No Invoice"] !== undefined ? row["No Invoice"] : (isMutasiLD ? "" : (row.invoiceNo || ""));
+          const bpkbVal = row["BPKB"] !== undefined ? row["BPKB"] : (isMutasiLD ? "" : bpkb);
+          const statusBPKBVal = row["Status BPKB"] !== undefined ? row["Status BPKB"] : (isMutasiLD ? "" : "-");
+          const statusPengerjaan = row["Status Pengerjaan"] || row.statusPengerjaan || (isMutasiLD ? "Pending" : "Dalam Proses");
+          const isSelesai = statusPengerjaan === "Selesai";
+          const kepemilikanKendaraan = row["Status Kepemilikan"] || row.kepemilikanKendaraan || "Pribadi";
+          const statusPembayaranVal = uangMasuk >= totalTagihan && totalTagihan > 0
+            ? (uangMasuk > totalTagihan ? "Kelebihan Bayar" : "Lunas")
+            : uangMasuk > 0 ? "Kurang Bayar" : "Belum Bayar";
+
+          // Link documents to created orderNo
+          [...dokumenAwal, ...dokumenAkhir].forEach((doc: any) => {
+            if (doc.id) {
+              documentRepository.linkOrder?.(doc.id, orderNo).catch(() => {});
+            }
+          });
+          rekapDocs.forEach((rd) => { rd.orderId = orderNo; });
+
+          const newOrder: OperationalOrder = {
+            orderNo,
+            clientRequestId,
+            customer,
+            nomorHP: phone,
+            layanan,
+            currentStep: isSelesai ? 8 : 1,
+            currentStageName: isSelesai ? "Dokumen Telah Diterima" : "Verifikasi",
+            catatanOrder: isMutasiLD
+              ? `Order Mutasi LD dibuat langsung dari Data Penjualan (Status ${statusPengerjaan}).`
+              : "Order dibuat dari Data Penjualan (+ Tambah Data).",
+            createdAt: row["Tanggal Masuk Berkas"] || new Date().toISOString().split("T")[0],
+            isArchived: isMutasiLD && isSelesai,
+            namaPemilik,
+            kepemilikanKendaraan,
+            jenisKendaraan,
+            tahunKendaraan: new Date().getFullYear(),
+            nopol,
+            pkbBerlakuSd: "",
+            tahunPajak: String(new Date().getFullYear()),
+            bulanPajak: "Januari",
+            nominalPkbTerakhir: 0,
+            nominalSwdkllj: Number(row.swdkllj ?? 0) || 0,
+            wilayahSamsatAsal: samsat,
+            wilayahSamsatTujuan: row["Samsat Tujuan"] || "-",
+            alamatPenjemputan: {
+              kota: structuredAddr.kota,
+              kecamatan: structuredAddr.kecamatan,
+              kelurahan: structuredAddr.kelurahan,
+              detail: structuredAddr.detail,
+              rtRw: structuredAddr.rtRw,
+              nomor: structuredAddr.nomor,
+              landmark: structuredAddr.landmark,
+              mapsUrl: structuredAddr.mapsUrl,
+            },
+            alamatPengantaran: {
+              kota: structuredAddr.kota,
+              kecamatan: structuredAddr.kecamatan,
+              kelurahan: structuredAddr.kelurahan,
+              detail: structuredAddr.detail,
+              rtRw: structuredAddr.rtRw,
+              nomor: structuredAddr.nomor,
+              landmark: structuredAddr.landmark,
+              mapsUrl: structuredAddr.mapsUrl,
+            },
+            clientDocuments: {
+              stnk: { name: "STNK.pdf", status: "Sudah Tersedia", isOptional: false },
+              bpkb: { name: "BPKB.pdf", status: bpkb === "Ada" ? "Sudah Tersedia" : "Belum Tersedia", isOptional: false },
+              ktp: { name: "KTP.pdf", status: "Sudah Tersedia", isOptional: false },
+            },
+            updatedDocuments: [],
+            biayaJasa: biayaJasa || profit,
+            biayaAntarJemput,
+            namaPenerimaKeluar,
+            bankUangKeluar,
+            metodePembayaranKeluar,
+            tanggalPengeluaranSamsat: row["Tanggal Uang Keluar"] || "",
+            pkb: Number(row.pkb ?? 0) || 0,
+            swdkllj: Number(row.swdkllj ?? 0) || 0,
+            dendaSwdkllj: Number(row.dendaSwdkllj ?? 0) || 0,
+            totalEstimasi: totalEst,
+            samsatProcesses: [],
+            payment: {
+              tipePembayaran: uangMasuk > 0 ? "Bayar di Awal" : "Bayar di Akhir",
+              metodePembayaran: /cash|tunai/i.test(metodePembayaranMasuk)
+                ? "Cash"
+                : bankUangMasuk && bankUangMasuk !== "-" && bankUangMasuk !== "Lainnya" && !/^kas\b/i.test(bankUangMasuk)
+                ? (metodePembayaranMasuk.toLowerCase().includes(bankUangMasuk.toLowerCase()) ? metodePembayaranMasuk : `Transfer ${bankUangMasuk}`)
+                : metodePembayaranMasuk,
+              namaBank: bankUangMasuk,
+              noRekening: noRekeningMasuk,
+              namaRekening: namaRekeningMasuk,
+              statusPembayaran: statusPembayaranVal as any,
+              totalBiaya: totalEst,
+              totalEstimasi: totalEst,
+              dibayar: uangMasuk,
+              kurang: Math.max(0, totalEst - uangMasuk),
+              overpayment: cashback,
+              ...(uangMasuk > 0
+                ? {
+                    nominalDibayarAwal: uangMasuk,
+                    nominalPembayaranAwalTerkonfirmasi: uangMasuk,
+                  }
+                : {}),
+              settlementCondition: cashback > 0 ? "OVERPAID" : uangMasuk >= totalEst && totalEst > 0 ? "BALANCED" : "UNDERPAID",
+              refundStatus: cashback > 0 ? "PENDING" : "NONE",
+              isPaymentVerified: uangMasuk > 0,
+              paymentRecords:
+                uangMasuk > 0
+                  ? [
+                      {
+                        id: `PAY-${Date.now()}`,
+                        nominal: uangMasuk,
+                        tanggal: row["Tanggal Uang Masuk"] || new Date().toISOString().split("T")[0],
+                        metodePembayaran: metodePembayaranMasuk,
+                        namaBank: bankUangMasuk,
+                        noRekening: noRekeningMasuk,
+                        namaRekening: namaRekeningMasuk,
+                        statusVerifikasi: "TERVERIFIKASI",
+                        verifiedBy: "Finance Admin",
+                        verifiedAt: new Date().toISOString(),
+                      },
+                    ]
+                  : [],
+            },
+            rekapDocuments: rekapDocs,
+          };
+
+          (newOrder as any).statusPengerjaan = statusPengerjaan;
+          (newOrder as any).salesSnapshotStatus = statusPengerjaan;
+          (newOrder as any).statusPembayaran = statusPembayaranVal;
+          (newOrder as any).tandaTerima = tandaTerima;
+          (newOrder as any).ttbBPKB = ttbBPKB;
+          (newOrder as any).noInvoice = noInvoice;
+          (newOrder as any).bpkb = bpkbVal;
+          (newOrder as any).statusBPKB = statusBPKBVal;
+          (newOrder as any).kepemilikanKendaraan = kepemilikanKendaraan;
+          (newOrder as any).alamat = fullAlamat;
+          (newOrder as any).uangMasuk = uangMasuk;
+          (newOrder as any).uangKeluar = uangKeluar;
+          (newOrder as any).biayaSamsat = uangKeluar;
+          (newOrder as any).biayaJasa = biayaJasa || profit;
+          (newOrder as any).biayaAntarJemput = biayaAntarJemput;
+          (newOrder as any).biayaLainnya = biayaLainnya;
+          (newOrder as any).namaPenerimaKeluar = namaPenerimaKeluar;
+          (newOrder as any).namaPemilikRekeningKeluar = namaPenerimaKeluar;
+          (newOrder as any).stafPengirim = stafPengirim;
+          (newOrder as any).namaPenerima = namaPenerima;
+          (newOrder as any).noRekeningPengirim = noRekeningPengirim;
+          (newOrder as any).noRekeningPenerima = noRekeningPenerima;
+          (newOrder as any).bankUangKeluar = bankUangKeluar;
+          (newOrder as any).metodePembayaranKeluar = metodePembayaranKeluar;
+          (newOrder as any).tanggalPengeluaranSamsat = row["Tanggal Uang Keluar"] || "";
+
+          const invRecord = this.addInvoice({
+            orderNo,
+            customer,
+            phone,
+            nopol,
+            jenisLayanan: layanan,
+            totalTagihan: totalEst,
+            terbayar: uangMasuk,
+            metodePembayaran: metodePembayaranMasuk,
+            dueTrigger: "AFTER_DOCUMENT_RECEIVED",
+            collectionStatus: uangMasuk >= totalEst && totalEst > 0 ? "LUNAS" : "BELUM_JATUH_TEMPO",
+            settlementCondition: cashback > 0 ? "OVERPAID" : "PENDING_FINALIZATION",
+            refundStatus: cashback > 0 ? "PENDING" : "NONE",
+            overpayment: cashback,
+            invoice: row["No Invoice"] || row.invoiceNo || undefined,
+          });
+          newOrder.payment.invoiceNo = invRecord.invoice;
+          invRecord.tandaTerima = tandaTerima;
+          invRecord.ttbBPKB = ttbBPKB;
+          invRecord.biayaSamsat = uangKeluar;
+          (invRecord as any).biayaJasa =
+            row["Biaya Jasa"] !== undefined || row.biayaJasa !== undefined
+              ? biayaJasa
+              : profit;
+          (invRecord as any).biayaAntarJemput = biayaAntarJemput;
+          (invRecord as any).biayaLainnya = biayaLainnya;
+          invRecord.profit = profit;
+          invRecord.cashback = cashback;
+          invRecord.status = statusPembayaranVal as any;
+          (invRecord as any).namaPenerimaKeluar = namaPenerimaKeluar;
+          (invRecord as any).stafPengirim = stafPengirim;
+          (invRecord as any).namaPenerima = namaPenerima;
+          (invRecord as any).noRekeningPengirim = noRekeningPengirim;
+          (invRecord as any).noRekeningPenerima = noRekeningPenerima;
+          (invRecord as any).bankUangKeluar = bankUangKeluar;
+          (invRecord as any).metodePembayaranKeluar = metodePembayaranKeluar;
+
+          orderRepository.saveOrder(newOrder);
+        }
+      }
+
+      this.notify();
+      return true;
+    }
+
+    // For non-operational categories (financial tabs 6-8)
+    const dataset = this.contractDatasets[category];
+    if (!dataset) return false;
+    const numericIds = dataset
+      .map((d: any) => (typeof d.id === "number" ? d.id : 0))
+      .filter((n: number) => !isNaN(n));
+    const nextId = (numericIds.length > 0 ? Math.max(...numericIds) : 0) + 1;
+    const newItems = rows.map((row, i) => ({
+      id: nextId + i,
+      ...row,
+    }));
+    this.contractDatasets[category] = [...dataset, ...newItems];
+    this.notify();
+    return true;
+  }
+
+  public async addContractDataAsync(
+    category: PenjualanContractCategory,
+    rows: any[]
+  ): Promise<ContractMutationResult> {
+    const operationalCategories = new Set([
+      "perpanjangan-1-tahun",
+      "perpanjangan-5-tahun",
+      "mutasi-asal",
+      "mutasi-antar-daerah",
+      "balik-nama",
+      "tarik-berkas",
+      "duplikat-stnk",
+      "lainnya",
+      "mutasi-ld",
+      "mutasi-as",
+      "bbn",
+      "perpanjangan-pajak",
+      "lain-lain",
+    ]);
+
+    if (!operationalCategories.has(category)) {
+      const ok = this.addContractData(category, rows);
+      return ok
+        ? { success: true }
+        : {
+            success: false,
+            error: {
+              code: "VALIDATION_ERROR",
+              message: "Gagal menyimpan data. Pastikan seluruh data transaksi valid.",
+              statusCode: 400,
+            },
+          };
+    }
+
+    if (!rows || rows.length === 0) {
+      return {
+        success: false,
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "Gagal menyimpan data. Minimal harus ada satu data transaksi.",
+          statusCode: 400,
+        },
+      };
+    }
+
+    const resolveDefaultLayanan = (cat: PenjualanContractCategory) => {
+      switch (cat) {
+        case "perpanjangan-1-tahun":
+        case "perpanjangan-pajak":
+          return "Perpanjangan 1 Tahun";
+        case "perpanjangan-5-tahun":
+          return "Perpanjangan 5 Tahun";
+        case "mutasi-asal":
+        case "mutasi-as":
+          return "Mutasi Asal Samsat";
+        case "mutasi-antar-daerah":
+        case "mutasi-ld":
+          return "Mutasi Antar Daerah";
+        case "balik-nama":
+        case "bbn":
+          return "Balik Nama";
+        case "tarik-berkas":
+        case "lain-lain":
+          return "Tarik Berkas";
+        case "duplikat-stnk":
+          return "Duplikat STNK";
+        case "lainnya":
+          return "Lainnya";
+        default:
+          return "Perpanjangan 1 Tahun";
+      }
+    };
+
+    const defaultLayanan = resolveDefaultLayanan(category);
+
+    // 1. Strict client validation across ALL rows BEFORE any network/order/invoice calls (zero partial write)
+    const parsedRows: Array<Extract<ReturnType<FinanceStore["validateAndParseOperationalContractRow"]>, { ok: true }> & { raw: any }> = [];
+    for (const row of rows) {
+      const check = this.validateAndParseOperationalContractRow(row, defaultLayanan);
+      if (!check.ok) {
+        return { success: false, error: check.error };
+      }
+      parsedRows.push({ ...check, raw: row });
+    }
+
+    // 2. Async creation awaiting backend confirmation for each validated row
+    const savedIndices: number[] = [];
+    const savedDraftKeys: string[] = [];
+    const savedOrderNos: string[] = [];
+    try {
+      for (let rowIdx = 0; rowIdx < parsedRows.length; rowIdx++) {
+        const parsed = parsedRows[rowIdx];
+        const {
+          raw: row,
+          customer,
+          nopol,
+          layanan,
+          phone,
+          uangMasuk,
+          uangKeluar,
+          hasExplicitBiayaSamsat,
+          biayaJasa,
+          hasExplicitBiayaJasa,
+          biayaAntarJemput,
+          biayaLainnya,
+          totalTagihan,
+          metodePembayaranMasuk,
+          bankUangMasuk,
+          skemaPembayaran,
+          paymentMethodIdMasuk,
+        } = parsed;
+        const alamat = (row["Alamat"] || row.alamat || "").trim();
+        const namaPemilik = (row["Nama Pemilik (STNK/BPKB)"] || row["Nama"] || row.namaPemilik || "").trim();
+        const samsat = (
+          row["Samsat Asal"] ||
+          row["Samsat"] ||
+          row.samsat ||
+          systemSettingsStore.getOperationalDefaults().defaultSamsatWilayah
+        ).trim();
+        const r4r2 = row["R4 / R2"] || row.r4r2;
+        const jenisKendaraan = r4r2 === "R2" ? "Motor" : "Mobil";
+        const effectiveBiayaJasa = hasExplicitBiayaJasa ? biayaJasa : profitFromCalc(uangMasuk, uangKeluar, biayaLainnya);
+        function profitFromCalc(masuk: number, keluar: number, lainnya: number): number {
+          return resolveCanonicalInvoiceProfitAndHold({
+            totalTagihan,
+            verifiedPaid: masuk,
+            biayaSamsat: keluar,
+            biayaLainnya: lainnya,
+            isExplicitZero: Boolean(row.isExplicitZero || row.isZeroCostPromotion),
+            isDraftEstimate: Boolean(row.isDraftEstimate),
+            isCostVerified: row.isCostVerified,
+            costVerificationStatus: row.costVerificationStatus,
+            costClassification: row.costClassification,
+            costCompletenessStatus: row.costCompletenessStatus,
+          }).grossProfit;
+        }
+        const profit = Number(
+          row["Profit"] !== undefined
+            ? row["Profit"]
+            : row.profit !== undefined
+            ? row.profit
+            : profitFromCalc(uangMasuk, uangKeluar, biayaLainnya)
+        );
+        const cashback = Math.max(0, uangMasuk - totalTagihan);
+        const bpkb = row["Dokumen BPKB"] || row["BPKB"] || row.bpkb || "Ada";
+        const isMutasiLD = category === "mutasi-ld" || category === "mutasi-antar-daerah";
+        const tanggalMasukBerkasIso =
+          toIsoCalendarDate(row["Tanggal Masuk Berkas"] || row.tanggalMasukBerkas || row.tanggal_masuk_berkas) ||
+          new Date().toISOString().split("T")[0];
+        const tanggalUangMasukIso = toIsoCalendarDate(
+          row["Tanggal Uang Masuk"] || row.tanggalUangMasuk || row.tanggalBayar
+        );
+        const tanggalUangKeluarIso = toIsoCalendarDate(
+          row["Tanggal Uang Keluar"] || row.tanggalPengeluaranSamsat || row.tanggalUangKeluar
+        );
+        const keteranganText = (row["Keterangan"] || row.catatan || row.catatanOrder || "").trim();
+        const keteranganDokumenBPKB = (
+          row["Keterangan Dokumen BPKB"] ||
+          row.keteranganDokumenBPKB ||
+          ""
+        ).trim();
+        const namaPenerimaKeluar = (
+          row["Nama Rekening Keluar"] ||
+          row["Nama Pemilik Rekening Keluar"] ||
+          row.namaRekeningKeluar ||
+          row.namaPenerimaKeluar ||
+          ""
+        ).trim();
+        const stafPengirim = (row["Staf Pengirim"] || row.stafPengirim || "").trim();
+        const namaPenerima = (row.namaPenerima || namaPenerimaKeluar || "").trim();
+        const noRekeningPengirim = (
+          row["Nomor Rekening Pengirim"] ||
+          row.noRekeningPengirim ||
+          row["Nomor Rekening Masuk"] ||
+          row.noRekeningMasuk ||
+          ""
+        ).trim();
+        const noRekeningPenerima = (row["Nomor Rekening Keluar"] || row["Nomor Rekening Penerima"] || row.noRekeningPenerima || row.noRekeningKeluar || "").trim();
+        const bankUangKeluar = row["Bank Uang Keluar"] || "";
+        const metodePembayaranKeluar = row["Metode Pembayaran Keluar"] || "";
+        const noRekeningMasuk = noRekeningPengirim || row["Nomor Rekening Masuk"] || "";
+        const namaRekeningMasuk = row["Nama Rekening Masuk"] || row["Nama Pemilik Rekening Masuk"] || "";
+        const paymentMethodIdKeluar = row.paymentMethodIdKeluar || undefined;
+        const draftClientRequestId =
+          (row.clientRequestId && String(row.clientRequestId).trim()) ||
+          `req-${Date.now()}-${rowIdx}-${Math.random().toString(36).substring(2, 7)}`;
+
+        const rawStructured = row.alamatTerstruktur || row.alamatPenjemputan || row.structuredAddress;
+        const structuredAddr = rawStructured
+          ? {
+              ...rawStructured,
+              provinsi: (rawStructured.provinsi || row.provinsi || row["Provinsi"] || "").trim(),
+            }
+          : {
+              detail: (row.detailAlamat || row["Detail Alamat"] || alamat || "").trim(),
+              kota: (row.kota || row["Kota/Kabupaten"] || samsat || "").trim(),
+              kecamatan: (row.kecamatan || row["Kecamatan"] || "").trim(),
+              kelurahan: (row.kelurahan || row["Kelurahan/Desa"] || "").trim(),
+              rtRw: (row.rtRw || row["RT/RW"] || "").trim(),
+              nomor: (row.nomorRumah || row["Nomor Rumah"] || "").trim(),
+              landmark: (row.patokan || row["Patokan"] || "").trim(),
+              mapsUrl: (row.linkLokasi || row["Link Lokasi"] || "").trim(),
+              provinsi: (row.provinsi || row["Provinsi"] || "").trim(),
+            };
+
+        const fullAlamat = (
+          row["Alamat"] ||
+          row.alamat ||
+          [
+            structuredAddr.detail,
+            structuredAddr.nomor ? `No. ${structuredAddr.nomor}` : "",
+            structuredAddr.rtRw ? `RT/RW ${structuredAddr.rtRw}` : "",
+            structuredAddr.kelurahan ? `Kel. ${structuredAddr.kelurahan}` : "",
+            structuredAddr.kecamatan ? `Kec. ${structuredAddr.kecamatan}` : "",
+            structuredAddr.kota,
+            structuredAddr.provinsi,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        ).trim();
+
+        const dokumenAwal = Array.isArray(row.dokumenAwal) ? row.dokumenAwal : [];
+        const dokumenAkhir = Array.isArray(row.dokumenAkhir) ? row.dokumenAkhir : [];
+        const rekapDocs: any[] = [
+          ...dokumenAwal.map((d: any) => ({
+            id: d.id || `doc-awal-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+            orderId: "",
+            phase: "BEFORE" as const,
+            documentType: "OTHER" as const,
+            label: d.customName || d.originalName || d.name || "Dokumen Awal",
+            fileType:
+              d.mimeType?.includes("pdf") || (d.originalName || d.name || "").toLowerCase().endsWith(".pdf")
+                ? ("PDF" as const)
+                : ("IMAGE" as const),
+            fileUrl: d.fileUrl || (d.id ? `/api/documents/${d.id}/preview` : ""),
+            uploadedAt: d.createdAt || new Date().toISOString(),
+            uploadedBy: "Admin",
+            documentId: d.id,
+          })),
+          ...dokumenAkhir.map((d: any) => ({
+            id: d.id || `doc-akhir-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+            orderId: "",
+            phase: "AFTER" as const,
+            documentType: "OTHER" as const,
+            label: d.customName || d.originalName || d.name || "Dokumen Akhir",
+            fileType:
+              d.mimeType?.includes("pdf") || (d.originalName || d.name || "").toLowerCase().endsWith(".pdf")
+                ? ("PDF" as const)
+                : ("IMAGE" as const),
+            fileUrl: d.fileUrl || (d.id ? `/api/documents/${d.id}/preview` : ""),
+            uploadedAt: d.createdAt || new Date().toISOString(),
+            uploadedBy: "Admin",
+            documentId: d.id,
+          })),
+        ];
+
+        const statusPengerjaan = row["Status Pengerjaan"] || row.statusPengerjaan || (isMutasiLD ? "Pending" : "Dalam Proses");
+        const isSelesai = statusPengerjaan === "Selesai";
+        const kepemilikanKendaraan = row["Status Kepemilikan"] || row.kepemilikanKendaraan || "Pribadi";
+        const noInvoice = row["No Invoice"] !== undefined ? row["No Invoice"] : isMutasiLD ? "" : row.invoiceNo || "";
+        const tandaTerima =
+          row["Tanda Terima"] !== undefined
+            ? row["Tanda Terima"]
+            : row["Nomor Tanda Terima"] !== undefined
+            ? row["Nomor Tanda Terima"]
+            : isMutasiLD
+            ? ""
+            : "-";
+        const nomorTandaTerima = row["Nomor Tanda Terima"] || tandaTerima;
+        const ttbBPKB =
+          row["TTB BPKB"] !== undefined
+            ? row["TTB BPKB"]
+            : row["Nomor TTB BPKB"] !== undefined
+            ? row["Nomor TTB BPKB"]
+            : isMutasiLD
+            ? ""
+            : bpkb === "Ada"
+            ? "-"
+            : "-";
+        const bpkbVal =
+          row["Dokumen BPKB"] !== undefined
+            ? row["Dokumen BPKB"]
+            : row["BPKB"] !== undefined
+            ? row["BPKB"]
+            : isMutasiLD
+            ? ""
+            : bpkb;
+        const statusBPKBVal = row["Status BPKB"] !== undefined ? row["Status BPKB"] : isMutasiLD ? "" : "-";
+        const statusPembayaranVal =
+          uangMasuk >= totalTagihan && totalTagihan > 0
+            ? uangMasuk > totalTagihan
+              ? "Kelebihan Bayar"
+              : "Lunas"
+            : uangMasuk > 0
+            ? "Kurang Bayar"
+            : "Belum Bayar";
+
+        const alamatPenjemputanObj = {
+          kota: structuredAddr.kota || "",
+          kecamatan: structuredAddr.kecamatan || "",
+          kelurahan: structuredAddr.kelurahan || "",
+          detail: structuredAddr.detail || "",
+          rtRw: structuredAddr.rtRw || "",
+          nomor: structuredAddr.nomor || "",
+          landmark: structuredAddr.landmark || "",
+          mapsUrl: structuredAddr.mapsUrl || "",
+          ...(structuredAddr.provinsi ? { provinsi: structuredAddr.provinsi } : {}),
+        };
+
+        if (!this.orderAsyncCreator && !this.attemptedOrderStoreWire) {
+          this.attemptedOrderStoreWire = true;
+          try {
+            const mod = await import("./orderStore");
+            if (!this.orderAsyncCreator && typeof mod?.orderStore?.addOrderFromContractAsync === "function") {
+              this.orderAsyncCreator = (payload) => mod.orderStore.addOrderFromContractAsync(payload);
+            }
+          } catch {
+            // Safe fallback if orderStore cannot be loaded
+          }
+        }
+
+        if (this.orderAsyncCreator) {
+          const res = await this.orderAsyncCreator({
+            clientRequestId: draftClientRequestId,
+            orderNo: row["Nomor Order"] || row.orderNo,
+            tanggalMasukBerkas: tanggalMasukBerkasIso,
+            tanggalUangMasuk: tanggalUangMasukIso,
+            catatanOrder:
+              keteranganText ||
+              (isMutasiLD
+                ? `Order Mutasi LD dibuat langsung dari Data Penjualan (Status ${statusPengerjaan}).`
+                : "Order dibuat dari Data Penjualan (+ Tambah Data)"),
+            customer,
+            nopol,
+            layanan,
+            namaPemilik,
+            nomorHP: phone,
+            alamat: fullAlamat,
+            alamatPenjemputan: alamatPenjemputanObj,
+            alamatPengantaran: { ...alamatPenjemputanObj },
+            wilayahSamsatAsal: samsat,
+            wilayahSamsatTujuan: row["Samsat Tujuan"] || "-",
+            jenisKendaraan,
+            biayaJasa: effectiveBiayaJasa,
+            biayaAntarJemput,
+            biayaLainnya,
+            biayaSamsat: uangKeluar,
+            isExplicitZero: uangKeluar === 0 && hasExplicitBiayaSamsat,
+            totalEstimasi: totalTagihan,
+            uangMasuk,
+            uangKeluar,
+            r4r2,
+            bpkb: bpkbVal,
+            dokumenBPKB: bpkbVal,
+            keteranganDokumenBPKB,
+            statusBPKB: statusBPKBVal,
+            noInvoice,
+            invoiceNo: noInvoice,
+            tandaTerima,
+            nomorTandaTerima,
+            ttbBPKB,
+            statusPengerjaan,
+            salesSnapshotStatus: statusPengerjaan,
+            statusKepemilikan: kepemilikanKendaraan,
+            statusPembayaran: statusPembayaranVal,
+            currentStep: isSelesai ? 8 : 1,
+            currentStageName: isSelesai ? "Dokumen Telah Diterima" : "Verifikasi",
+            isArchived: isMutasiLD && isSelesai,
+            rekapDocuments: rekapDocs,
+            namaPenerimaKeluar,
+            namaRekeningKeluar: namaPenerimaKeluar,
+            namaPemilikRekeningKeluar: namaPenerimaKeluar,
+            bankUangKeluar,
+            metodePembayaranKeluar,
+            paymentMethodId: paymentMethodIdMasuk,
+            paymentMethodIdMasuk,
+            paymentMethodIdKeluar,
+            tanggalPengeluaranSamsat: tanggalUangKeluarIso,
+            metodePembayaranMasuk,
+            bankUangMasuk,
+            noRekeningMasuk,
+            namaRekeningMasuk,
+            stafPengirim,
+            namaPenerima,
+            noRekeningPengirim,
+            noRekeningPenerima,
+            noRekeningKeluar: noRekeningPenerima,
+            rejectDuplicateOrder: row.rejectDuplicateOrder,
+            rejectDuplicateInvoice: row.rejectDuplicateInvoice,
+          });
+
+          if (res === false) {
+            return {
+              success: false,
+              savedIndices,
+              savedDraftKeys,
+              savedOrderNos,
+              error: {
+                code: "VALIDATION_ERROR",
+                message: "Gagal menyimpan data. Pastikan data transaksi lengkap dan valid.",
+                statusCode: 400,
+              },
+            };
+          }
+
+          if (res && typeof res === "object" && res.orderNo) {
+            const finalOrderNo = res.orderNo;
+            savedIndices.push(rowIdx);
+            if (row._draftKey) savedDraftKeys.push(String(row._draftKey));
+            savedOrderNos.push(finalOrderNo);
+            for (const doc of [...dokumenAwal, ...dokumenAkhir]) {
+              if (doc?.id) {
+                await documentRepository.linkOrder?.(doc.id, finalOrderNo).catch(() => {});
+              }
+            }
+
+            (res as any).salesSnapshotStatus = statusPengerjaan;
+            (res as any).statusPengerjaan = statusPengerjaan;
+            (res as any).statusPembayaran = res.payment?.statusPembayaran || statusPembayaranVal;
+            (res as any).tandaTerima = tandaTerima;
+            (res as any).ttbBPKB = ttbBPKB;
+            (res as any).noInvoice = res.noInvoice || res.payment?.invoiceNo || noInvoice;
+            (res as any).bpkb = bpkbVal;
+            (res as any).statusBPKB = statusBPKBVal;
+            (res as any).kepemilikanKendaraan = kepemilikanKendaraan;
+            (res as any).alamat = fullAlamat;
+            (res as any).uangMasuk = uangMasuk;
+            (res as any).uangKeluar = uangKeluar;
+            (res as any).biayaSamsat = uangKeluar;
+            (res as any).biayaJasa = biayaJasa || profit;
+            (res as any).biayaAntarJemput = biayaAntarJemput;
+            (res as any).biayaLainnya = biayaLainnya;
+            (res as any).namaPenerimaKeluar = namaPenerimaKeluar;
+            (res as any).namaRekeningKeluar = namaPenerimaKeluar;
+            (res as any).namaPemilikRekeningKeluar = namaPenerimaKeluar;
+            (res as any).stafPengirim = stafPengirim;
+            (res as any).namaPenerima = namaPenerima;
+            (res as any).noRekeningPengirim = noRekeningPengirim;
+            (res as any).noRekeningMasuk = noRekeningMasuk;
+            (res as any).namaRekeningMasuk = namaRekeningMasuk;
+            (res as any).noRekeningPenerima = noRekeningPenerima;
+            (res as any).noRekeningKeluar = noRekeningPenerima;
+            (res as any).bankUangKeluar = bankUangKeluar;
+            (res as any).metodePembayaranKeluar = metodePembayaranKeluar;
+            (res as any).metodePembayaranMasuk = metodePembayaranMasuk;
+            (res as any).bankUangMasuk = bankUangMasuk;
+            (res as any).tanggalPengeluaranSamsat = row["Tanggal Uang Keluar"] || "";
+
+            if (isMutasiLD && isSelesai) {
+              res.currentStep = 8;
+              res.currentStageName = "Dokumen Telah Diterima";
+              res.isArchived = true;
+              await orderRepository.archiveOrderAsync?.(finalOrderNo).catch(() => {});
+            }
+          }
+        } else {
+          // Direct async repository creation fallback when orderAsyncCreator is not wired.
+          // Fails closed: fallback MUST NEVER auto-verify payments or emit TERVERIFIKASI / Kas Debit locally.
+          const allOrders = [
+            ...orderRepository.getAllFlat(),
+            ...(typeof orderRepository.getArchivedOrders === "function" ? orderRepository.getArchivedOrders() : []),
+          ];
+          const existingNums = allOrders
+            .map((o) => parseInt((o.orderNo || "").replace(/\D/g, ""), 10))
+            .filter((n) => !isNaN(n));
+          const nextOrderNum = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 101;
+          const orderNo = row["Nomor Order"] || row.orderNo || `ORD-${String(nextOrderNum).padStart(4, "0")}`;
+          const clientRequestId = draftClientRequestId;
+          const totalEst = totalTagihan;
+          const fallbackVerified = Boolean(row.isPaymentVerified === true) && uangMasuk > 0;
+          const fallbackVerifiedPaid = fallbackVerified ? uangMasuk : 0;
+          const fallbackPendingPaid = !fallbackVerified && uangMasuk > 0 ? uangMasuk : 0;
+          const fallbackOverpayment = totalEst > 0 ? Math.max(0, fallbackVerifiedPaid - totalEst) : 0;
+          const fallbackStatusPembayaran = fallbackVerified ? statusPembayaranVal : "Belum Lunas";
+
+          const newOrder: OperationalOrder = {
+            orderNo,
+            clientRequestId,
+            customer,
+            nomorHP: phone,
+            layanan,
+            currentStep: isSelesai ? 8 : 1,
+            currentStageName: isSelesai ? "Dokumen Telah Diterima" : "Verifikasi",
+            catatanOrder:
+              keteranganText ||
+              (isMutasiLD
+                ? `Order Mutasi LD dibuat langsung dari Data Penjualan (Status ${statusPengerjaan}).`
+                : "Order dibuat dari Data Penjualan (+ Tambah Data)."),
+            createdAt: tanggalMasukBerkasIso || new Date().toISOString().split("T")[0],
+            isArchived: isMutasiLD && isSelesai,
+            namaPemilik: namaPemilik || "-",
+            kepemilikanKendaraan,
+            jenisKendaraan,
+            tahunKendaraan: new Date().getFullYear(),
+            nopol,
+            pkbBerlakuSd: "",
+            tahunPajak: String(new Date().getFullYear()),
+            bulanPajak: "Januari",
+            nominalPkbTerakhir: uangKeluar,
+            nominalSwdkllj: 0,
+            wilayahSamsatAsal: samsat,
+            wilayahSamsatTujuan: row["Samsat Tujuan"] || "-",
+            alamatPenjemputan: alamatPenjemputanObj,
+            alamatPengantaran: { ...alamatPenjemputanObj },
+            clientDocuments: {
+              stnk: { name: "STNK", status: "Belum Tersedia", isOptional: true },
+              bpkb: {
+                name: bpkbVal || "BPKB",
+                status: bpkb === "Ada" ? "Sudah Tersedia" : "Belum Tersedia",
+                isOptional: false,
+              },
+              ktp: { name: "KTP", status: "Belum Tersedia", isOptional: true },
+            },
+            updatedDocuments: [],
+            biayaJasa: effectiveBiayaJasa,
+            biayaAntarJemput,
+            namaPenerimaKeluar,
+            bankUangKeluar,
+            metodePembayaranKeluar,
+            tanggalPengeluaranSamsat: tanggalUangKeluarIso,
+            pkb: uangKeluar,
+            swdkllj: 0,
+            dendaSwdkllj: 0,
+            totalEstimasi: totalEst,
+            samsatProcesses: [],
+            payment: {
+              tipePembayaran: skemaPembayaran as any,
+              metodePembayaran: /cash|tunai/i.test(metodePembayaranMasuk)
+                ? "Cash"
+                : bankUangMasuk && bankUangMasuk !== "-" && bankUangMasuk !== "Lainnya" && !/^kas\b/i.test(bankUangMasuk)
+                ? (metodePembayaranMasuk.toLowerCase().includes(bankUangMasuk.toLowerCase()) ? metodePembayaranMasuk : `Transfer ${bankUangMasuk}`)
+                : metodePembayaranMasuk,
+              namaBank: bankUangMasuk,
+              noRekening: noRekeningMasuk,
+              namaRekening: namaRekeningMasuk,
+              ...(paymentMethodIdMasuk ? { paymentMethodId: paymentMethodIdMasuk } : {}),
+              ...(fallbackVerified && tanggalUangMasukIso ? { tanggalBayar: tanggalUangMasukIso } : {}),
+              statusPembayaran: fallbackStatusPembayaran as any,
+              totalBiaya: totalEst,
+              totalEstimasi: totalEst,
+              dibayar: fallbackVerifiedPaid,
+              ...(uangMasuk > 0 ? { nominalDibayarAwal: uangMasuk } : {}),
+              kurang: Math.max(0, totalEst - fallbackVerifiedPaid),
+              overpayment: fallbackOverpayment,
+              settlementCondition: fallbackOverpayment > 0 ? "OVERPAID" : "PENDING_FINALIZATION",
+              refundStatus: fallbackOverpayment > 0 ? "PENDING" : "NONE",
+              isPaymentVerified: fallbackVerified,
+              invoiceNo: noInvoice || undefined,
+              paymentRecords:
+                uangMasuk > 0
+                  ? [
+                      {
+                        id: `PAY-${Date.now()}-${rowIdx}`,
+                        nominal: uangMasuk,
+                        tanggal: tanggalUangMasukIso || new Date().toISOString().split("T")[0],
+                        metodePembayaran: metodePembayaranMasuk,
+                        namaBank: bankUangMasuk,
+                        noRekening: noRekeningMasuk,
+                        namaRekening: namaRekeningMasuk,
+                        ...(paymentMethodIdMasuk ? { paymentMethodId: paymentMethodIdMasuk } : {}),
+                        statusVerifikasi: fallbackVerified ? "TERVERIFIKASI" : "MENUNGGU_BUKTI",
+                      },
+                    ]
+                  : [],
+            },
+            rekapDocuments: rekapDocs,
+          };
+
+          (newOrder as any).statusPengerjaan = statusPengerjaan;
+          (newOrder as any).salesSnapshotStatus = statusPengerjaan;
+          (newOrder as any).statusPembayaran = fallbackStatusPembayaran;
+          (newOrder as any).tandaTerima = tandaTerima;
+          (newOrder as any).nomorTandaTerima = nomorTandaTerima;
+          (newOrder as any).ttbBPKB = ttbBPKB;
+          (newOrder as any).noInvoice = noInvoice;
+          (newOrder as any).bpkb = bpkbVal;
+          (newOrder as any).dokumenBPKB = bpkbVal;
+          (newOrder as any).keteranganDokumenBPKB = keteranganDokumenBPKB;
+          (newOrder as any).statusBPKB = statusBPKBVal;
+          (newOrder as any).kepemilikanKendaraan = kepemilikanKendaraan;
+          (newOrder as any).statusKepemilikan = kepemilikanKendaraan;
+          (newOrder as any).r4r2 = r4r2;
+          (newOrder as any).alamat = fullAlamat;
+          (newOrder as any).uangMasuk = uangMasuk;
+          (newOrder as any).uangKeluar = uangKeluar;
+          (newOrder as any).biayaSamsat = uangKeluar;
+          (newOrder as any).isExplicitZero = uangKeluar === 0 && hasExplicitBiayaSamsat;
+          (newOrder as any).biayaJasa = effectiveBiayaJasa;
+          (newOrder as any).biayaAntarJemput = biayaAntarJemput;
+          (newOrder as any).biayaLainnya = biayaLainnya;
+          (newOrder as any).namaPenerimaKeluar = namaPenerimaKeluar;
+          (newOrder as any).namaPemilikRekeningKeluar = namaPenerimaKeluar;
+          (newOrder as any).stafPengirim = stafPengirim;
+          (newOrder as any).namaPenerima = namaPenerima;
+          (newOrder as any).noRekeningPengirim = noRekeningPengirim;
+          (newOrder as any).noRekeningPenerima = noRekeningPenerima;
+          (newOrder as any).bankUangKeluar = bankUangKeluar;
+          (newOrder as any).metodePembayaranKeluar = metodePembayaranKeluar;
+          (newOrder as any).metodePembayaranMasuk = metodePembayaranMasuk;
+          (newOrder as any).bankUangMasuk = bankUangMasuk;
+          (newOrder as any).noRekeningMasuk = noRekeningMasuk;
+          (newOrder as any).namaRekeningMasuk = namaRekeningMasuk;
+          (newOrder as any).namaRekeningKeluar = namaPenerimaKeluar;
+          if (paymentMethodIdMasuk) {
+            (newOrder as any).paymentMethodId = paymentMethodIdMasuk;
+            (newOrder as any).paymentMethodIdMasuk = paymentMethodIdMasuk;
+          }
+          if (paymentMethodIdKeluar) {
+            (newOrder as any).paymentMethodIdKeluar = paymentMethodIdKeluar;
+          }
+          (newOrder as any).tanggalMasukBerkas = tanggalMasukBerkasIso;
+          (newOrder as any).tanggalUangMasuk = tanggalUangMasukIso;
+          (newOrder as any).tanggalUangKeluar = tanggalUangKeluarIso;
+          (newOrder as any).tanggalPengeluaranSamsat = tanggalUangKeluarIso;
+          (newOrder as any).rejectDuplicateOrder = row.rejectDuplicateOrder;
+          (newOrder as any).rejectDuplicateInvoice = row.rejectDuplicateInvoice;
+
+          const savedOrder = typeof orderRepository.saveOrderAsync === "function"
+            ? await orderRepository.saveOrderAsync(newOrder)
+            : (orderRepository.saveOrder(newOrder), newOrder);
+
+          const confirmedOrderNo = savedOrder?.orderNo || orderNo;
+          savedIndices.push(rowIdx);
+          if (row._draftKey) savedDraftKeys.push(String(row._draftKey));
+          savedOrderNos.push(confirmedOrderNo);
+          const backendVerified = Boolean(savedOrder?.payment?.isPaymentVerified);
+          const backendPaid = backendVerified ? Number(savedOrder?.payment?.dibayar ?? fallbackVerifiedPaid) : 0;
+          const backendPending = resolvePendingPaymentAmount({
+            payment: savedOrder?.payment || newOrder.payment,
+            verifiedPaid: backendPaid,
+            isCancelled: Boolean((savedOrder as any)?.isCancelled),
+          });
+          const invRecord = this.addInvoice({
+            orderNo: confirmedOrderNo,
+            customer,
+            phone,
+            nopol,
+            jenisLayanan: layanan,
+            totalTagihan: totalEst,
+            terbayar: backendPaid,
+            pendingPaid: backendPending || fallbackPendingPaid,
+            metodePembayaran: metodePembayaranMasuk,
+            dueTrigger: "AFTER_DOCUMENT_RECEIVED",
+            collectionStatus: backendPaid >= totalEst && totalEst > 0 ? "LUNAS" : "BELUM_JATUH_TEMPO",
+            settlementCondition: backendPaid > totalEst ? "OVERPAID" : "PENDING_FINALIZATION",
+            refundStatus: backendPaid > totalEst ? "PENDING" : "NONE",
+            overpayment: totalEst > 0 ? Math.max(0, backendPaid - totalEst) : 0,
+            profit: backendVerified ? profit : 0,
+            invoice: savedOrder?.payment?.invoiceNo || noInvoice || undefined,
+          });
+          if (savedOrder?.payment) savedOrder.payment.invoiceNo = invRecord.invoice;
+          invRecord.tandaTerima = tandaTerima;
+          invRecord.ttbBPKB = ttbBPKB;
+          invRecord.biayaSamsat = uangKeluar;
+          (invRecord as any).biayaJasa = effectiveBiayaJasa;
+          (invRecord as any).biayaAntarJemput = biayaAntarJemput;
+          (invRecord as any).biayaLainnya = biayaLainnya;
+          invRecord.profit = backendVerified ? profit : 0;
+          invRecord.cashback = cashback;
+          invRecord.status = (savedOrder?.payment?.statusPembayaran || fallbackStatusPembayaran) as any;
+
+          for (const doc of [...dokumenAwal, ...dokumenAkhir]) {
+            if (doc?.id) {
+              await documentRepository.linkOrder?.(doc.id, confirmedOrderNo).catch(() => {});
+            }
+          }
+        }
+      }
+
+      this.notify();
+      return { success: true, savedIndices, savedDraftKeys, savedOrderNos };
+    } catch (err: any) {
+      return {
+        success: false,
+        savedIndices,
+        savedDraftKeys,
+        savedOrderNos,
+        error: {
+          code:
+            err?.code ||
+            (err?.statusCode === 404
+              ? "NOT_FOUND"
+              : err?.statusCode === 403
+              ? "FORBIDDEN"
+              : err?.statusCode === 401
+              ? "UNAUTHENTICATED"
+              : err?.statusCode === 409
+              ? "DUPLICATE_RECORD"
+              : err?.statusCode === 422
+              ? "CONFLICT"
+              : err?.statusCode === 400
+              ? "VALIDATION_ERROR"
+              : err?.statusCode === 0
+              ? "NETWORK_ERROR"
+              : "SERVER_ERROR"),
+          message: err?.detail || err?.message || "Gagal menyimpan data order baru ke server.",
+          field: err?.field,
+          statusCode: err?.statusCode,
+        },
+      };
+    }
+  }
+
+  public deleteContractData(category: PenjualanContractCategory, id: number | string): boolean {
+    if (category === "belum-kurang-bayar" || category === "profit-terpending" || category === "cashback-terpending") {
+      console.warn(`[FinanceStore] Penghapusan dilarang pada submenu ${category}. Gunakan alur operasional resmi.`);
+      return false;
+    }
+
+    let cleanOrderNo: string | null = null;
+    if (typeof id === "string" && id.startsWith("ord:")) {
+      cleanOrderNo = id.slice(4).trim().toUpperCase();
+    } else if (typeof id === "string" && id.toUpperCase().startsWith("ORD-")) {
+      cleanOrderNo = id.trim().toUpperCase();
+    }
+
+    // Filter out from contract datasets across all categories
+    for (const cat of Object.keys(this.contractDatasets) as PenjualanContractCategory[]) {
+      const dataset = this.contractDatasets[cat];
+      if (Array.isArray(dataset)) {
+        this.contractDatasets[cat] = dataset.filter((d: any) => {
+          if (d.id === id || String(d.id) === String(id)) return false;
+          if (cleanOrderNo) {
+            const rowOrderNo = (d.orderNo || d["Nomor Order"] || d["No Order"] || "").toUpperCase();
+            if (rowOrderNo === cleanOrderNo) return false;
+          }
+          return true;
+        });
+      }
+    }
+
+    // Filter out from invoices
+    if (cleanOrderNo) {
+      this.invoices = this.invoices.filter((inv) => {
+        if (inv.id === id || String(inv.id) === String(id)) return false;
+        if ((inv.orderNo || "").toUpperCase() === cleanOrderNo) return false;
+        if ((inv.invoiceNo || "").toUpperCase() === cleanOrderNo) return false;
+        return true;
+      });
+    } else {
+      this.invoices = this.invoices.filter((inv) => inv.id !== id && String(inv.id) !== String(id));
+    }
+
+    // Attempt removal from underlying orderRepository provider
+    if (cleanOrderNo) {
+      try {
+        const provider: any = (orderRepository as any).provider || (orderRepository as any).getProvider?.();
+        if (provider) {
+          if (provider.activeOrders) {
+            for (const stage of Object.keys(provider.activeOrders)) {
+              if (Array.isArray(provider.activeOrders[stage])) {
+                provider.activeOrders[stage] = provider.activeOrders[stage].filter(
+                  (o: any) => (o.orderNo || "").toUpperCase() !== cleanOrderNo
+                );
+              }
+            }
+          }
+          if (Array.isArray(provider.archivedOrders)) {
+            provider.archivedOrders = provider.archivedOrders.filter(
+              (o: any) => (o.orderNo || "").toUpperCase() !== cleanOrderNo
+            );
+          }
+          if (Array.isArray(provider.salesOrders)) {
+            provider.salesOrders = provider.salesOrders.filter(
+              (o: any) => (o.orderNo || "").toUpperCase() !== cleanOrderNo
+            );
+          }
+          if (typeof provider.notify === "function") {
+            provider.notify();
+          }
+        }
+        if (typeof (orderRepository as any).deleteOrder === "function") {
+          Promise.resolve((orderRepository as any).deleteOrder(cleanOrderNo)).catch(() => {});
+        } else if (typeof (orderRepository as any).deleteArchivedOrder === "function") {
+          (orderRepository as any).deleteArchivedOrder(cleanOrderNo);
+        }
+      } catch (err) {
+        console.warn("[FinanceStore] Error removing order from provider during hard delete:", err);
+      }
+    }
+
+    this.notify();
+    return true;
+  }
+
+  public async deleteContractDataAsync(
+    category: PenjualanContractCategory,
+    id: number | string,
+    explicitOrderNo?: string
+  ): Promise<boolean> {
+    let cleanOrderNo: string | null = explicitOrderNo
+      ? explicitOrderNo.trim().toUpperCase()
+      : null;
+    if (!cleanOrderNo) {
+      if (typeof id === "string" && id.startsWith("ord:")) {
+        cleanOrderNo = id.slice(4).trim().toUpperCase();
+      } else if (typeof id === "string" && id.toUpperCase().startsWith("ORD-")) {
+        cleanOrderNo = id.trim().toUpperCase();
+      }
+    }
+
+    // In API mode or when deleting a persisted order row, confirm backend DELETE FIRST before purging local state
+    if (cleanOrderNo && typeof (orderRepository as any).deleteOrder === "function") {
+      await (orderRepository as any).deleteOrder(cleanOrderNo);
+    }
+
+    for (const cat of Object.keys(this.contractDatasets) as PenjualanContractCategory[]) {
+      const dataset = this.contractDatasets[cat];
+      if (Array.isArray(dataset)) {
+        this.contractDatasets[cat] = dataset.filter((d: any) => {
+          if (d.id === id || String(d.id) === String(id)) return false;
+          if (cleanOrderNo) {
+            const rowOrderNo = (d.orderNo || d["Nomor Order"] || d["No Order"] || "").toUpperCase();
+            if (rowOrderNo === cleanOrderNo) return false;
+          }
+          return true;
+        });
+      }
+    }
+
+    if (cleanOrderNo) {
+      this.invoices = this.invoices.filter((inv) => {
+        if (inv.id === id || String(inv.id) === String(id)) return false;
+        if ((inv.orderNo || "").toUpperCase() === cleanOrderNo) return false;
+        if ((inv.invoiceNo || "").toUpperCase() === cleanOrderNo) return false;
+        return true;
+      });
+    } else {
+      this.invoices = this.invoices.filter((inv) => inv.id !== id && String(inv.id) !== String(id));
+    }
+
+    this.notify();
+    return true;
+  }
+
+  public async cancelSalesOrder(orderNo: string, reason?: string): Promise<boolean> {
+    const cleanNo = (orderNo || "").trim().toUpperCase();
+    try {
+      if (typeof orderRepository.cancelOrder === "function") {
+        await orderRepository.cancelOrder(cleanNo, reason);
+      }
+      // Update matching invoice in invoices
+      const inv = this.invoices.find((i) => (i.orderNo && i.orderNo.toUpperCase() === cleanNo) || (i.invoiceNo && i.invoiceNo.toUpperCase() === cleanNo));
+      if (inv) {
+        inv.status = "CANCELLED" as any;
+        inv.billingStatus = "CANCELLED" as any;
+        (inv as any).isCancelled = true;
+        (inv as any).cancellationReason = reason;
+        const paid = Number(inv.dibayar ?? inv.terbayar ?? 0);
+        if (paid > 0) {
+          inv.overpayment = paid;
+          inv.refundStatus = "PENDING" as any;
+          inv.settlementCondition = "OVERPAID" as any;
+        }
+      }
+      this.profitData = this.profitData.filter((p) => {
+        const pOrd = String((p as any).orderNo || "").trim().toUpperCase();
+        const pInv = String(p.invoice || "").trim().toUpperCase();
+        return pOrd !== cleanNo && (!inv || (pInv !== String(inv.invoiceNo || "").trim().toUpperCase() && pInv !== String(inv.invoice || "").trim().toUpperCase()));
+      });
+      // Update matching rows across contract datasets
+      for (const cat of Object.keys(this.contractDatasets) as PenjualanContractCategory[]) {
+        const dataset = this.contractDatasets[cat];
+        if (Array.isArray(dataset)) {
+          this.contractDatasets[cat] = dataset.map((item: any) => {
+            const itemOrderNo = (item.orderNo || item["Nomor Order"] || item["No Order"] || (typeof item.id === "string" && item.id.startsWith("ord:") ? item.id.slice(4) : "")).toUpperCase();
+            if (itemOrderNo === cleanNo) {
+              return {
+                ...item,
+                Status: "Dibatalkan",
+                "Status Pengerjaan": "Dibatalkan",
+                "Status Pembayaran": "Dibatalkan",
+                isCancelled: true,
+                cancellationReason: reason,
+              };
+            }
+            return item;
+          });
+        }
+      }
+      this.notify();
+      return true;
+    } catch (err) {
+      console.error("Failed to cancel sales order in financeStore:", err);
+      throw err;
+    }
+  }
+
+  // ==========================================
+  // REIMBURSEMENT (PENGAJUAN BIAYA)
+  // ==========================================
+
+  public getReimbursements(employeeId?: string): ReimbursementRequest[] {
+    if (employeeId) {
+      return this.reimbursementRequests.filter((r) => r.employeeId === employeeId);
+    }
+    return this.reimbursementRequests;
+  }
+
+  public async refreshReimbursements(options?: { skipIfRecent?: boolean }): Promise<void> {
+    if (!this.canFetchReimbursements()) return;
+    if (this.reimbursementFetchPromise) return this.reimbursementFetchPromise;
+
+    const token = this.getReimbursementToken();
+    const capturedKey = this.buildReimbursementAuthKey();
+    if (!token) return;
+    if (
+      options?.skipIfRecent &&
+      this.hasLoadedReimbursements &&
+      this.lastReimbursementAuthKey === capturedKey &&
+      Date.now() - this.lastReimbursementFetchedAt < 5000
+    ) {
+      return;
+    }
+
+    this.reimbursementFetchPromise = (async () => {
+      try {
+        const res = await fetch(`${APP_CONFIG.apiBaseUrl}/messenger/reimbursements`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!this.canFetchReimbursements() || !res.ok) return;
+        const payload = await res.json();
+        if (!this.canFetchReimbursements()) return;
+        if (payload.success && Array.isArray(payload.data)) {
+          this.reimbursementRequests = payload.data;
+          this.lastReimbursementAuthKey = capturedKey;
+          this.hasLoadedReimbursements = true;
+          this.lastReimbursementFetchedAt = Date.now();
+          this.notify();
+        }
+      } catch {
+        // retain safe empty/prior state
+      } finally {
+        this.reimbursementFetchPromise = null;
+      }
+    })();
+
+    return this.reimbursementFetchPromise;
+  }
+
+  public async submitReimbursement(
+    data: Omit<ReimbursementRequest, "id" | "status" | "submittedAt">
+  ): Promise<{ success: boolean; data?: ReimbursementRequest; error?: string }> {
+    try {
+      const token = typeof window !== "undefined" ? localStorage.getItem("auth_token") : null;
+      if (!token) {
+        return { success: false, error: "Sesi login tidak valid. Silakan login kembali." };
+      }
+
+      const res = await fetch(`${APP_CONFIG.apiBaseUrl}/messenger/reimbursements`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(data),
+      });
+
+      const payload = await res.json();
+      if (!res.ok || !payload.success) {
+        const errMsg = payload.error?.message || payload.message || "Gagal menyimpan pengajuan biaya di server.";
+        return { success: false, error: errMsg };
+      }
+
+      const savedReq: ReimbursementRequest = payload.data;
+      this.reimbursementRequests = [
+        savedReq,
+        ...this.reimbursementRequests.filter((r) => r.id !== savedReq.id),
+      ];
+      this.notify();
+
+      try {
+        auditLog.log({
+          userId: data.employeeId,
+          userName: data.messengerName,
+          userRole: "messenger",
+          action: "CREATE",
+          module: "Reimbursement",
+          details: `Pengajuan biaya operasional ${data.category} sebesar Rp ${data.amount.toLocaleString("id-ID")}${data.orderNo ? ` (Order ${data.orderNo})` : ""}`,
+          metadata: { reimbursementId: savedReq.id, amount: data.amount, category: data.category, orderNo: data.orderNo },
+        });
+      } catch {}
+
+      return { success: true, data: savedReq };
+    } catch (err: any) {
+      return { success: false, error: err?.message || "Terjadi kesalahan jaringan saat mengirim pengajuan biaya." };
+    }
+  }
+
+  public async reviewReimbursement(
+    id: string,
+    decision: "Disetujui" | "Ditolak" | "Sedang Ditinjau",
+    reviewer: { role: string; userName: string },
+    reviewNotes?: string,
+    approvedAmount?: number,
+    rejectedAmount?: number
+  ): Promise<{ success: boolean; data?: ReimbursementRequest; error?: string }> {
+    if (reviewer.role === "messenger") {
+      return { success: false, error: "Messenger tidak memiliki hak untuk mereview pengajuan biaya." };
+    }
+
+    const req = this.reimbursementRequests.find((r) => r.id === id);
+
+    const finalApproved = approvedAmount !== undefined ? approvedAmount : (decision === "Disetujui" ? (req?.amount || 0) : 0);
+    const finalRejected = rejectedAmount !== undefined ? rejectedAmount : (decision === "Ditolak" ? (req?.amount || 0) : ((req?.amount || 0) - finalApproved));
+
+    try {
+      const token = typeof window !== "undefined" ? localStorage.getItem("auth_token") : null;
+      if (!token) {
+        return { success: false, error: "Sesi login tidak valid. Silakan login kembali." };
+      }
+
+      const res = await fetch(`${APP_CONFIG.apiBaseUrl}/messenger/reimbursements/${id}/review`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          decision,
+          reviewNotes,
+          approvedAmount: finalApproved,
+          rejectedAmount: finalRejected,
+        }),
+      });
+
+      const payload = await res.json();
+      if (!res.ok || !payload.success) {
+        const errMsg = payload.message || payload.error?.message || `Gagal mereview pengajuan (HTTP ${res.status})`;
+        return { success: false, error: errMsg };
+      }
+
+      const updatedData: ReimbursementRequest = payload.data;
+      const idx = this.reimbursementRequests.findIndex((r) => r.id === id);
+      if (idx !== -1) {
+        this.reimbursementRequests[idx] = updatedData;
+      } else {
+        this.reimbursementRequests.unshift(updatedData);
+      }
+
+      try {
+        auditLog.log({
+          userId: "usr-finance",
+          userName: reviewer.userName,
+          userRole: reviewer.role as any,
+          action: "UPDATE",
+          module: "Reimbursement Review",
+          details: `Pengajuan biaya ${id} (${updatedData.messengerName}) diubah status menjadi ${decision}${finalApproved > 0 ? ` (Disetujui Rp ${finalApproved.toLocaleString("id-ID")})` : ""}`,
+          metadata: { id, status: decision, approvedAmount: finalApproved, rejectedAmount: finalRejected },
+        });
+      } catch {}
+
+      this.notify();
+      return { success: true, data: updatedData };
+    } catch (err: any) {
+      return { success: false, error: err?.message || "Terjadi kesalahan jaringan saat memproses review." };
+    }
+  }
+
+  public async payReimbursement(
+    id: string,
+    payer: { role: string; userName: string },
+    options?: { amount?: number; paymentMethod?: string; paymentMethodId?: string; channel?: string; transactionRef?: string }
+  ): Promise<{ success: boolean; data?: ReimbursementRequest; error?: string }> {
+    if (payer.role === "messenger") {
+      return { success: false, error: "Messenger tidak memiliki hak untuk mencairkan reimbursement." };
+    }
+
+    const req = this.reimbursementRequests.find((r) => r.id === id);
+    if (req && req.status === "Dibayar") {
+      return { success: false, error: `Reimbursement ${id} sudah dibayarkan sebelumnya.` };
+    }
+
+    try {
+      const token =
+        typeof window !== "undefined"
+          ? localStorage.getItem("auth_token")
+          : typeof process !== "undefined"
+            ? process.env?.AUTH_TOKEN || null
+            : null;
+      if (!token) {
+        return { success: false, error: "Sesi login tidak valid. Silakan login kembali." };
+      }
+
+      const res = await fetch(`${APP_CONFIG.apiBaseUrl}/messenger/reimbursements/${encodeURIComponent(id)}/pay`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          amount: options?.amount,
+          ...(options?.paymentMethodId !== undefined ? { paymentMethodId: options.paymentMethodId } : {}),
+          ...(options?.paymentMethod !== undefined
+            ? { paymentMethod: options.paymentMethod }
+            : options?.paymentMethodId === undefined
+              ? { paymentMethod: "Tunai" }
+              : {}),
+          transactionRef: options?.transactionRef || `TRX-REIMB-${id}`,
+          channel: options?.channel || "Kas Messenger",
+        }),
+      });
+
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.success) {
+        const errMsg = payload?.error?.message || payload?.message || `Gagal mencairkan reimbursement (HTTP ${res.status})`;
+        return { success: false, error: errMsg };
+      }
+
+      const updatedReq: ReimbursementRequest = payload.data;
+      const idx = this.reimbursementRequests.findIndex((r) => r.id === id);
+      if (idx !== -1) {
+        this.reimbursementRequests[idx] = updatedReq;
+      } else {
+        this.reimbursementRequests.unshift(updatedReq);
+      }
+
+      if (financeRepository.refreshKasMessenger) {
+        await financeRepository.refreshKasMessenger().catch(() => {});
+        this.syncFromRepository();
+      }
+      this.notify();
+      return { success: true, data: updatedReq };
+    } catch (err: any) {
+      return { success: false, error: err?.message || "Terjadi kesalahan jaringan saat mencairkan reimbursement." };
+    }
+  }
+
+  public async voidReimbursement(
+    id: string,
+    voidReason: string
+  ): Promise<{ success: boolean; data?: ReimbursementRequest; error?: string }> {
+    const cleanReason = String(voidReason || "").trim();
+    if (!cleanReason) {
+      return { success: false, error: "Alasan pembatalan (void) wajib diisi." };
+    }
+    try {
+      const token =
+        typeof window !== "undefined"
+          ? localStorage.getItem("auth_token")
+          : typeof process !== "undefined"
+            ? process.env?.AUTH_TOKEN || null
+            : null;
+      if (!token) {
+        return { success: false, error: "Sesi login tidak valid. Silakan login kembali." };
+      }
+
+      const res = await fetch(`${APP_CONFIG.apiBaseUrl}/messenger/reimbursements/${encodeURIComponent(id)}/void`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ voidReason: cleanReason }),
+      });
+
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.success) {
+        const errMsg = payload?.error?.message || payload?.message || `Gagal membatalkan pencairan reimbursement (HTTP ${res.status})`;
+        return { success: false, error: errMsg };
+      }
+
+      const updatedReq: ReimbursementRequest = payload.data;
+      const idx = this.reimbursementRequests.findIndex((r) => r.id === id);
+      if (idx !== -1) {
+        this.reimbursementRequests[idx] = updatedReq;
+      }
+
+      if (financeRepository.refreshKasMessenger) {
+        await financeRepository.refreshKasMessenger().catch(() => {});
+        this.syncFromRepository();
+      }
+      this.notify();
+      return { success: true, data: updatedReq };
+    } catch (err: any) {
+      return { success: false, error: err?.message || "Terjadi kesalahan jaringan saat membatalkan pencairan reimbursement." };
+    }
+  }
+}
+
+// Global Singleton Instance
+export const financeStore = new FinanceStore();
+
+const stableRefreshFinance = () => financeStore.initFromApi();
+
+const stableFetchFilteredProfitList = async (
+  filters?: {
+    paymentMethodId?: string;
+    startDate?: string;
+    endDate?: string;
+    category?: string;
+  },
+  options?: { signal?: AbortSignal }
+): Promise<ProfitItem[] | null> => {
+  const provider: any = financeRepository;
+  if (typeof provider.fetchFilteredProfitList === "function") {
+    return provider.fetchFilteredProfitList(filters, options);
+  }
+  return null;
+};
+
+// React Hook
+export function useFinanceStore() {
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    return financeStore.subscribe(() => setTick((t) => t + 1));
+  }, []);
+
+    return {
+      invoices: financeStore.getInvoices(),
+      tagihanList: financeStore.getTagihanList(),
+      completedTagihanList: financeStore.getCompletedTagihanList(),
+      profitList: financeStore.getProfitList(),
+      isLoading: financeRepository.isLoading(),
+      error: financeRepository.getError(),
+      profitError: financeRepository.getProfitError(),
+      refresh: stableRefreshFinance,
+      fetchFilteredProfitList: stableFetchFilteredProfitList,
+    refundPendingList: financeStore.getRefundPendingList(),
+    profitPendingList: financeStore.getProfitPendingList(),
+    cashbackPendingList: financeStore.getCashbackPendingList(),
+    cashbackHistoryList: financeStore.getCashbackHistoryList(),
+    belumBayarList: financeStore.getBelumBayarList(),
+    kasKantorList: financeStore.getKasKantorList(),
+    kasMessengerList: financeStore.getKasMessengerList(),
+    pengeluaranList: financeStore.getPengeluaranList(),
+    labaRugiData: financeStore.getLabaRugiData(),
+    getLabaRugiData: financeStore.getLabaRugiData.bind(financeStore),
+    getCanonicalLabaRugi: financeStore.getCanonicalLabaRugi.bind(financeStore),
+    getCashFlowReconciliation: financeStore.getCashFlowReconciliation.bind(financeStore),
+
+    // Contract Data for DataPenjualan
+    getContractData: financeStore.getContractData.bind(financeStore),
+    updateContractData: financeStore.updateContractData.bind(financeStore),
+    updateContractDataAsync: financeStore.updateContractDataAsync.bind(financeStore),
+    addContractData: financeStore.addContractData.bind(financeStore),
+    addContractDataAsync: financeStore.addContractDataAsync.bind(financeStore),
+    deleteContractData: financeStore.deleteContractData.bind(financeStore),
+    cancelSalesOrder: financeStore.cancelSalesOrder.bind(financeStore),
+
+    // Operations
+    recordPayment: financeStore.recordPayment.bind(financeStore),
+    resolveInvoice: financeStore.resolveInvoice.bind(financeStore),
+    completeInvoice: financeStore.completeInvoice.bind(financeStore),
+    addInvoice: financeStore.addInvoice.bind(financeStore),
+    updateInvoice: financeStore.updateInvoice.bind(financeStore),
+    deleteInvoice: financeStore.deleteInvoice.bind(financeStore),
+    reconcileOrderNo: financeStore.reconcileOrderNo.bind(financeStore),
+    removeInvoiceByOrderNo: financeStore.removeInvoiceByOrderNo.bind(financeStore),
+    addKasKantor: financeStore.addKasKantor.bind(financeStore),
+    addKasKantorAsync: financeStore.addKasKantorAsync.bind(financeStore),
+    updateKasKantor: financeStore.updateKasKantor.bind(financeStore),
+    deleteKasKantor: financeStore.deleteKasKantor.bind(financeStore),
+    addKasMessenger: financeStore.addKasMessenger.bind(financeStore),
+    addKasMessengerAsync: financeStore.addKasMessengerAsync.bind(financeStore),
+    updateKasMessenger: financeStore.updateKasMessenger.bind(financeStore),
+    deleteKasMessenger: financeStore.deleteKasMessenger.bind(financeStore),
+    addPengeluaran: financeStore.addPengeluaran.bind(financeStore),
+    updatePengeluaran: financeStore.updatePengeluaran.bind(financeStore),
+    deletePengeluaran: financeStore.deletePengeluaran.bind(financeStore),
+    updateInvoiceFromOrder: financeStore.updateInvoiceFromOrder.bind(financeStore),
+    processRefund: financeStore.processRefund.bind(financeStore),
+    processCashbackPayment: financeStore.processCashbackPayment.bind(financeStore),
+    completeCashback: financeStore.completeCashback.bind(financeStore),
+    deleteCashbackHistory: financeStore.deleteCashbackHistory.bind(financeStore),
+    voidInvoicePayment: financeStore.voidInvoicePayment.bind(financeStore),
+    voidCashbackPayout: financeStore.voidCashbackPayout.bind(financeStore),
+    getVoidAuditHistory: financeStore.getVoidAuditHistory.bind(financeStore),
+    onPaymentSync: financeStore.onPaymentSync.bind(financeStore),
+
+    // Reimbursement (Pengajuan Biaya)
+    reimbursements: financeStore.getReimbursements(),
+    getReimbursements: financeStore.getReimbursements.bind(financeStore),
+    refreshReimbursements: financeStore.refreshReimbursements.bind(financeStore),
+    submitReimbursement: financeStore.submitReimbursement.bind(financeStore),
+    reviewReimbursement: financeStore.reviewReimbursement.bind(financeStore),
+    payReimbursement: financeStore.payReimbursement.bind(financeStore),
+    voidReimbursement: financeStore.voidReimbursement.bind(financeStore),
+  };
+}

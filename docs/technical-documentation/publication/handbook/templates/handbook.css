@@ -1,0 +1,502 @@
+/* ==========================================================================
+   SUN89 Admin — Unified Technical Handbook Stylesheet (v1.0)
+   A4 Portrait + Selective A4 Landscape | Target 120-140 Pages (Max 150)
+   ========================================================================== */
+
+@page {
+  size: A4 portrait;
+  margin: 18mm 15mm 18mm 15mm;
+}
+
+@page landscapePage {
+  size: A4 landscape;
+  margin: 14mm 14mm 15mm 14mm;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 9.4pt;
+  line-height: 1.48;
+  color: #1E293B;
+  background: #FFFFFF;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* ---------- Cover Page ---------- */
+.cover-page {
+  width: 210mm;
+  height: 297mm;
+  padding: 24mm 20mm 20mm 22mm;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: #FFFFFF;
+  border-left: 7mm solid #0F2942;
+  overflow: hidden;
+}
+
+.cover-eyebrow {
+  font-family: "JetBrains Mono", "Consolas", monospace;
+  font-size: 8.4pt;
+  font-weight: 600;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: #1D4ED8;
+  margin-bottom: 10px;
+}
+
+.cover-edition-badge {
+  display: inline-block;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 8pt;
+  font-weight: 600;
+  color: #0F2942;
+  background: #F1F5F9;
+  border: 1px solid #CBD5E1;
+  padding: 3px 9px;
+  border-radius: 3px;
+  margin-bottom: 16px;
+}
+
+.cover-title {
+  font-size: 27pt;
+  font-weight: 700;
+  line-height: 1.15;
+  color: #0F172A;
+  letter-spacing: -0.02em;
+  margin: 0 0 12px 0;
+}
+
+.cover-subtitle {
+  font-size: 11.8pt;
+  font-weight: 400;
+  line-height: 1.45;
+  color: #475569;
+  margin: 0 0 20px 0;
+  max-width: 148mm;
+}
+
+.cover-rule {
+  width: 50mm;
+  height: 3px;
+  background: #0F2942;
+  margin: 0 0 20px 0;
+}
+
+.cover-scope-box {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-left: 3.5px solid #0F2942;
+  padding: 12px 14px;
+  border-radius: 3px;
+  font-size: 8.7pt;
+  line-height: 1.48;
+  color: #334155;
+  max-width: 155mm;
+}
+
+.cover-scope-box strong {
+  color: #0F172A;
+}
+
+.cover-bottom {
+  border-top: 1px solid #CBD5E1;
+  padding-top: 12px;
+}
+
+.cover-meta-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 8.2pt;
+  margin: 0 0 10px 0;
+}
+
+.cover-meta-grid td {
+  border: none;
+  padding: 3px 8px 3px 0;
+  vertical-align: top;
+}
+
+.cover-meta-label {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 7.4pt;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #64748B;
+  width: 38mm;
+}
+
+.cover-meta-value {
+  color: #0F172A;
+  font-weight: 500;
+}
+
+.cover-disclaimer {
+  font-size: 7.4pt;
+  color: #64748B;
+  line-height: 1.4;
+}
+
+/* ---------- Frontmatter & TOC ---------- */
+.toc-section {
+  break-after: page;
+}
+
+.toc-title {
+  font-size: 16pt;
+  font-weight: 700;
+  color: #0F172A;
+  border-bottom: 2px solid #0F2942;
+  padding-bottom: 5px;
+  margin: 0 0 10px 0;
+}
+
+.toc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.toc-item {
+  display: flex;
+  align-items: baseline;
+  border-bottom: 1px dotted #E2E8F0;
+  padding: 2.8px 0;
+  break-inside: avoid;
+}
+
+.toc-item.toc-level-1 {
+  font-weight: 700;
+  font-size: 9pt;
+  color: #0F2942;
+  margin-top: 6px;
+  border-bottom: 1px solid #CBD5E1;
+}
+
+.toc-item.toc-level-2 {
+  font-weight: 500;
+  font-size: 8.4pt;
+  color: #1E293B;
+  padding-left: 13px;
+}
+
+.toc-item.toc-level-3 {
+  font-weight: 400;
+  font-size: 7.9pt;
+  color: #475569;
+  padding-left: 24px;
+}
+
+.toc-link {
+  text-decoration: none;
+  color: inherit;
+  flex: 1;
+  padding-right: 8px;
+}
+
+.toc-page-num {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 7.9pt;
+  font-weight: 600;
+  color: #0F2942;
+  min-width: 24px;
+  text-align: right;
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
+/* ---------- Integrated Part Header + Chapter Hierarchy ---------- */
+.part-banner {
+  break-before: page;
+  background: #F1F5F9;
+  border-left: 5px solid #0F2942;
+  border-top: 1px solid #CBD5E1;
+  border-right: 1px solid #CBD5E1;
+  border-bottom: 1px solid #CBD5E1;
+  padding: 9px 12px;
+  margin: 0 0 12px 0;
+  border-radius: 0 3px 3px 0;
+  break-after: avoid;
+}
+
+.part-banner-eyebrow {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 7.5pt;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #1D4ED8;
+  margin-bottom: 2px;
+}
+
+h1.part-heading {
+  font-size: 13.5pt;
+  font-weight: 700;
+  color: #0F2942;
+  margin: 0 0 3px 0;
+  line-height: 1.25;
+}
+
+.part-banner-desc {
+  font-size: 8.2pt;
+  color: #475569;
+  margin: 0;
+}
+
+h1.chapter-title {
+  break-before: page;
+  font-size: 14.5pt;
+  line-height: 1.25;
+  color: #0F172A;
+  border-left: 4px solid #0F2942;
+  padding-left: 10px;
+  margin: 0 0 6px 0;
+  break-after: avoid;
+}
+
+h1.chapter-title.after-part {
+  break-before: auto;
+}
+
+h2 {
+  font-size: 11.2pt;
+  color: #0F2942;
+  border-bottom: 1px solid #E2E8F0;
+  padding-bottom: 2.5px;
+  margin: 12px 0 5px 0;
+  break-after: avoid;
+}
+
+h3 {
+  font-size: 9.8pt;
+  color: #1E293B;
+  margin: 9px 0 4px 0;
+  break-after: avoid;
+}
+
+h4 {
+  font-size: 9.1pt;
+  color: #334155;
+  margin: 7px 0 3px 0;
+  break-after: avoid;
+}
+
+p {
+  margin: 0 0 6px 0;
+  orphans: 3;
+  widows: 3;
+}
+
+ul, ol {
+  margin: 3px 0 7px 0;
+  padding-left: 17px;
+}
+
+li {
+  margin-bottom: 2.5px;
+}
+
+a {
+  color: #1D4ED8;
+  text-decoration: none;
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid #CBD5E1;
+  margin: 10px 0;
+}
+
+/* ---------- Code & Traceability ---------- */
+.source-trace {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 7.3pt;
+  color: #64748B;
+  margin-bottom: 7px;
+}
+
+code {
+  font-family: "JetBrains Mono", "Consolas", monospace;
+  font-size: 7.8pt;
+  color: #0F172A;
+  background: #F1F5F9;
+  padding: 0.8px 3.5px;
+  border-radius: 2.5px;
+  overflow-wrap: anywhere;
+}
+
+pre {
+  font-family: "JetBrains Mono", "Consolas", monospace;
+  font-size: 7.5pt;
+  line-height: 1.38;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-left: 3px solid #475569;
+  border-radius: 3px;
+  padding: 7px 9px;
+  margin: 6px 0 9px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  break-inside: avoid;
+}
+
+pre code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+
+/* ---------- Callouts ---------- */
+blockquote {
+  margin: 7px 0 9px 0;
+  padding: 6.5px 10px;
+  background: #F8FAFC;
+  border-left: 3px solid #94A3B8;
+  color: #334155;
+  font-size: 8.5pt;
+  border-radius: 0 3px 3px 0;
+  break-inside: avoid;
+}
+
+blockquote.callout-note { border-left-color: #1D4ED8; background: #EFF6FF; }
+blockquote.callout-important { border-left-color: #0F2942; background: #F1F5F9; }
+blockquote.callout-warning { border-left-color: #D97706; background: #FFFBEB; }
+blockquote.callout-caution { border-left-color: #DC2626; background: #FEF2F2; }
+
+blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+/* ---------- Tables ---------- */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  margin: 8px 0 11px 0;
+  font-size: 8.1pt;
+  line-height: 1.38;
+}
+
+thead {
+  display: table-header-group;
+}
+
+tr {
+  break-inside: avoid;
+}
+
+th {
+  background: #0F2942;
+  color: #FFFFFF;
+  font-weight: 600;
+  text-align: left;
+  padding: 5px 6px;
+  border: 1px solid #0F2942;
+  overflow-wrap: break-word;
+  vertical-align: top;
+}
+
+th code {
+  background: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+}
+
+td {
+  padding: 4.5px 6px;
+  border: 1px solid #CBD5E1;
+  color: #1E293B;
+  vertical-align: top;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+tbody tr:nth-child(even) td {
+  background: #F8FAFC;
+}
+
+table.dense-table {
+  font-size: 7.5pt;
+  line-height: 1.34;
+}
+
+table.dense-table th,
+table.dense-table td {
+  padding: 3.8px 5px;
+}
+
+/* ---------- Selective Landscape & Diagrams ---------- */
+.landscape-page {
+  page: landscapePage;
+  break-before: page;
+  break-after: page;
+}
+
+.diagram-figure {
+  margin: 7px 0 10px 0;
+  padding: 7px;
+  border: 1px solid #CBD5E1;
+  border-radius: 4px;
+  background: #FFFFFF;
+  break-inside: avoid;
+  text-align: center;
+}
+
+.diagram-figure.diagram-portrait svg {
+  width: auto;
+  max-width: 100%;
+  max-height: 205mm;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+.landscape-page .diagram-figure {
+  margin: 4px 0 5px 0;
+  padding: 6px;
+}
+
+.landscape-page .diagram-figure svg {
+  width: auto;
+  max-width: 100%;
+  max-height: 148mm;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+.diagram-caption {
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid #E2E8F0;
+  font-size: 7.6pt;
+  color: #475569;
+  text-align: left;
+}
+
+/* ---------- Badges ---------- */
+.badge {
+  display: inline-block;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 6.9pt;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 1.2px 5px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  white-space: normal;
+  max-width: 100%;
+}
+
+.badge-high { background: #FEE2E2; color: #991B1B; border-color: #FCA5A5; }
+.badge-medium { background: #FEF3C7; color: #92400E; border-color: #FCD34D; }
+.badge-low { background: #E0F2FE; color: #075985; border-color: #7DD3FC; }
+.badge-info { background: #F1F5F9; color: #334155; border-color: #CBD5E1; }
+.badge-confirmed { background: #ECFDF5; color: #065F46; border-color: #6EE7B7; }
+.badge-unknown { background: #F3F4F6; color: #374151; border-color: #D1D5DB; }
