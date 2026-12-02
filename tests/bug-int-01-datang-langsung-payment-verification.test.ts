@@ -52,7 +52,6 @@ function renderDetailHtml(item: Record<string, any>): string {
       React.createElement(FinanceDetailPage, {
         subTabTitle: "Data Penjualan - Perpanjangan 1 Tahun",
         item,
-        columns: [],
         onBack: () => {},
       })
     )

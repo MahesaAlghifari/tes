@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo } from "react";
-import { motion } from "motion/react";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -15,11 +14,7 @@ import { exportToCSV, exportToPrintablePDF } from "../utils/exportUtils";
 import { TablePagination } from "./ui/TablePagination";
 import { DataTableShell, DataTableEmptyRow } from "./ui/data-table";
 
-interface AuditLogProps {
-  currentUserRole: 'administrator' | 'finance' | 'admin' | 'messenger' | 'svp' | string;
-}
-
-export function AuditLog({ currentUserRole }: AuditLogProps) {
+export function AuditLog() {
   const [searchTerm, setSearchTerm] = useState("");
   const [filterRole, setFilterRole] = useState("all");
   const [filterModule, setFilterModule] = useState("all");
@@ -73,7 +68,6 @@ export function AuditLog({ currentUserRole }: AuditLogProps) {
     return logs;
   }, [searchTerm, filterRole, filterModule, filterAction, auditTick]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredLogs.length / itemsPerPage));
   const startIndex = (currentPage - 1) * itemsPerPage;
   const paginatedLogs = filteredLogs.slice(startIndex, startIndex + itemsPerPage);
 

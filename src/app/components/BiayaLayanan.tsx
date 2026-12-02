@@ -125,7 +125,6 @@ import {
   mergeRegionalCategorySlice,
   RegionalStandardDraft,
 } from "./estimation/workspaceCategoryDrafts";
-import { cn } from "./ui/utils";
 import {
   SERVICE_STANDARD_BASELINES,
   getStandardJasa,
@@ -297,9 +296,6 @@ export const SAMSAT_SECTIONS = [
 ] as const;
 
 export const SECTIONS = [...GENERAL_SECTIONS, ...SAMSAT_SECTIONS] as const;
-export type GeneralSectionId = typeof GENERAL_SECTIONS[number]["id"];
-export type SamsatSectionId = typeof SAMSAT_SECTIONS[number]["id"];
-export type SectionId = typeof SECTIONS[number]["id"];
 
 export interface VehicleFormulaDraft {
   koefDenda: string;
@@ -1023,15 +1019,6 @@ export function BiayaLayanan() {
     }
   };
 
-  const handleRequestBackToCatalog = () => {
-    const targetPath = "/master-data/biaya-layanan";
-    if (typeof requestNavigate === "function") {
-      requestNavigate(targetPath);
-    } else {
-      navigate(targetPath);
-    }
-  };
-
   // Workspace Shell States — Read/Edit Mode per Category + Slim Right Live Preview Icon Rail (collapsed by default)
   const [workspaceNav, setWorkspaceNav] = useState<WorkspaceNavId>("A");
   const [previewOpen, setPreviewOpen] = useState<boolean>(false);
@@ -1091,7 +1078,6 @@ export function BiayaLayanan() {
     Motor: buildEmptyVehicleDraft("Motor"),
   });
   const [mutasiPricesDraft, setMutasiPricesDraft] = useState<Record<string, { r2?: string; r4?: string }>>({});
-  const [initialGeneralSnapshot, setInitialGeneralSnapshot] = useState<string>("");
 
   const [isSavingGeneralRules, setIsSavingGeneralRules] = useState(false);
   const [generalRulesSaveError, setGeneralRulesSaveError] = useState<string | null>(null);
@@ -1578,7 +1564,6 @@ export function BiayaLayanan() {
     setStdDraft(baselineStd);
     setPersistedSamsatDraft(JSON.parse(JSON.stringify(sDraft)));
     setPreEditSnapshots({});
-    setInitialGeneralSnapshot(JSON.stringify(baselineSnap));
   };
 
   const loadedServiceKeyRef = useRef<string>("");
@@ -2384,26 +2369,6 @@ export function BiayaLayanan() {
     });
   };
 
-  const handleUpdateComponentVisibility = (
-    vehicle: "Mobil" | "Motor",
-    componentId: string,
-    patch: { showInForm?: boolean; showInBreakdown?: boolean }
-  ) => {
-    setVehicleDrafts((prev) => {
-      const target = { ...prev[vehicle] };
-      const mappedVarKey = resolveTemplateComponentGeneralVariableKey({ id: componentId });
-      target.components = target.components.map((c) =>
-        c.id === componentId ? { ...c, ...patch } : c
-      );
-      if (mappedVarKey && Array.isArray(target.generalCostComponents)) {
-        target.generalCostComponents = target.generalCostComponents.map((g) =>
-          g.variableKey === mappedVarKey ? { ...g, ...patch } : g
-        );
-      }
-      return { ...prev, [vehicle]: target };
-    });
-  };
-
   const handleUpdateServiceFeeInputSettings = (patch: Partial<ServiceFeeInputVisibilityConfig>) => {
     setVehicleDrafts((prev) => ({
       Mobil: {
@@ -2548,7 +2513,6 @@ export function BiayaLayanan() {
       mutasiPrices: {},
     });
     setPersistedGeneral(cleanPersisted);
-    setInitialGeneralSnapshot(JSON.stringify(cleanPersisted));
     if (category === "D" || category === "E") {
       const savedIds = new Set(getCategoryMutasiIds(category));
       setMutasiPricesDraft((prev) => {
@@ -2797,29 +2761,6 @@ export function BiayaLayanan() {
       return;
     }
     applySelectRegionalRowDirect(row);
-  };
-
-  const handleResetRowToStandard = (mode: "jasa" | "operasional") => {
-    const dynStd = pricingStore.getServiceStandard(
-      selectedItem?.serviceId || selectedItem?.layanan || getCurrentLayanan()
-    );
-    if (mode === "jasa") {
-      setSamsatDraft((prev) => ({
-        ...prev,
-        biayaJasaR2: String(dynStd.biayaJasaR2),
-        biayaJasaR4: String(dynStd.biayaJasaR4),
-        biayaJasaLengkap: String(dynStd.biayaJasaR4),
-        tarifStatus: "Standar",
-      }));
-    } else {
-      setSamsatDraft((prev) => ({
-        ...prev,
-        biayaAntarSaja: String(dynStd.biayaAntarSaja),
-        biayaJemputSaja: String(dynStd.biayaJemputSaja),
-        biayaAntarJemput: String(dynStd.biayaAntarJemput),
-        operationalTarifStatus: "Standar",
-      }));
-    }
   };
 
   const handleSaveRegionalCategory = async (

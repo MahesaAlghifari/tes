@@ -6,7 +6,6 @@
 
 import type {
   EstimationComponentRule,
-  EstimationGeneralVariableKey,
   EstimationTemplateConfig,
   GeneralCostComponentConfig,
   ServiceFeeInputVisibilityConfig,
@@ -385,7 +384,6 @@ function buildGeneralAndTabBEntries(
 }
 
 function buildTemplateComponentEntries(
-  params: VariableAuditBuildParams,
   r2?: EstimationTemplateConfig | null,
   r4?: EstimationTemplateConfig | null,
   allTemplates: EstimationTemplateConfig[] = []
@@ -1151,7 +1149,7 @@ export function buildVariableAuditInventory(
   const rawEntries = [
     ...buildMasterParameterEntries(params, r2, r4),
     ...buildGeneralAndTabBEntries(params, r2, r4),
-    ...buildTemplateComponentEntries(params, r2, r4, all),
+    ...buildTemplateComponentEntries(r2, r4, all),
     ...buildMutasiAndSamsatTariffEntries(params),
     ...buildStaticAndLegacySystemEntries(params, r2, r4),
   ];

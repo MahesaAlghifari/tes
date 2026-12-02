@@ -34,7 +34,6 @@ import {
 } from "../../../domain/finance/profitReconciliationCanonical";
 import {
   ProfitChartMetric,
-  ServiceProfitAggregationRow,
   aggregateProfitGroupsWithActiveServices,
   buildActiveServiceCatalogEntries,
   buildSalesTrendSeries,
@@ -270,8 +269,6 @@ export function extractRealPaymentMethod(
 function matchesDateRange(dateStr?: string | null, start?: string, end?: string): boolean {
   return matchesWibDateRange(dateStr, start, end);
 }
-
-export type ServiceProfitGroup = ServiceProfitAggregationRow;
 
 export interface ProfitFilterQueryParams {
   paymentMethodId?: string;

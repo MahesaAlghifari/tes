@@ -19,14 +19,14 @@ import {
 
 describe("FINANCE TABLE UI STANDARDIZATION & EXPORT IMPROVEMENT", () => {
   const financeContentPath = path.resolve("src/app/components/FinanceContent.tsx");
-  const paymentSummaryPath = path.resolve("src/app/components/FinancePaymentMethodSummary.tsx");
+  const paymentBadgeCellPath = path.resolve("src/app/components/finance/PaymentMethodBadgeCell.tsx");
   const profitViewPath = path.resolve("src/app/components/finance/ProfitReconciliationView.tsx");
   const labaRugiViewPath = path.resolve("src/app/components/finance/LabaRugiStatementView.tsx");
   const enhancedTablePath = path.resolve("src/app/components/EnhancedTableWithDialogs.tsx");
   const globalsCssPath = path.resolve("src/styles/globals.css");
 
   const financeContentCode = fs.readFileSync(financeContentPath, "utf8");
-  const paymentSummaryCode = fs.readFileSync(paymentSummaryPath, "utf8");
+  const paymentBadgeCellCode = fs.readFileSync(paymentBadgeCellPath, "utf8");
   const profitViewCode = fs.readFileSync(profitViewPath, "utf8");
   const labaRugiViewCode = fs.readFileSync(labaRugiViewPath, "utf8");
   const enhancedTableCode = fs.readFileSync(enhancedTablePath, "utf8");
@@ -39,30 +39,26 @@ describe("FINANCE TABLE UI STANDARDIZATION & EXPORT IMPROVEMENT", () => {
       assert.ok(fnStart > -1 && fnEnd > fnStart, "renderPaymentMethodCell function must exist");
       const fnBody = financeContentCode.slice(fnStart, fnEnd);
 
-      assert.ok(fnBody.includes('snap.nama_metode || "Tunai (Kas Fisik)"'), "Tunai label preserved");
-      assert.ok(fnBody.includes('snap.bank || "BANK"'), "Bank label preserved");
-      assert.ok(fnBody.includes("{rawMethod}"), "Raw string fallback preserved");
-      assert.ok(!fnBody.includes("💵"), "renderPaymentMethodCell must NOT render money emoji");
-      assert.ok(!fnBody.includes("🏦"), "renderPaymentMethodCell must NOT render bank emoji");
+      assert.ok(fnBody.includes("PaymentMethodBadgeCell({ item })"), "renderPaymentMethodCell must delegate to PaymentMethodBadgeCell");
+      assert.ok(paymentBadgeCellCode.includes("Tunai"), "Tunai label preserved");
+      assert.ok(paymentBadgeCellCode.includes("data.methodLabel") && paymentBadgeCellCode.includes("data.bankLabel"), "Method and Bank labels preserved");
+      assert.ok(!paymentBadgeCellCode.includes("💵"), "PaymentMethodBadgeCell must NOT render money emoji");
+      assert.ok(!paymentBadgeCellCode.includes("🏦"), "PaymentMethodBadgeCell must NOT render bank emoji");
     });
 
-    it("FinanceContent Reimbursement table and FinancePaymentMethodSummary omit payment method icons", () => {
+    it("FinanceContent Reimbursement table omits payment method icons", () => {
+      const reimbStart = financeContentCode.indexOf("filteredReimbursements.map");
+      const reimbEnd = financeContentCode.indexOf("{/* Status */}", reimbStart);
+      assert.ok(reimbStart > -1 && reimbEnd > reimbStart, "Reimbursement table row section must exist");
+      const reimbSection = financeContentCode.slice(reimbStart, reimbEnd);
+
       assert.ok(
-        !financeContentCode.includes('{isCash ? "💵 TUNAI" : "🏦 "'),
+        !reimbSection.includes("💵") && !reimbSection.includes("🏦"),
         "Reimbursement table must not render decorative cash/bank emojis"
       );
       assert.ok(
-        financeContentCode.includes('{isCash ? "TUNAI" : (pmStr.split("-")[0]?.trim() || "BANK")}'),
-        "Reimbursement table must render plain text method badge"
-      );
-      assert.ok(
-        !paymentSummaryCode.includes("Banknote"),
-        "FinancePaymentMethodSummary table must not render Banknote icon"
-      );
-      assert.ok(
-        !paymentSummaryCode.includes('<CreditCard className="w-4 h-4 text-blue-500"') &&
-          !paymentSummaryCode.includes('<CreditCard className="w-3.5 h-3.5 text-blue-500'),
-        "FinancePaymentMethodSummary table rows must not render CreditCard icon next to payment method name"
+        reimbSection.includes("<PaymentMethodBadgeCell"),
+        "Reimbursement table must render payment method badge via PaymentMethodBadgeCell"
       );
     });
   });
@@ -75,21 +71,21 @@ describe("FINANCE TABLE UI STANDARDIZATION & EXPORT IMPROVEMENT", () => {
     });
 
     it("EnhancedTableWithDialogs and inline Finance tables adopt standardized .finance-table classes and compact padding", () => {
-      assert.ok(enhancedTableCode.includes("h-8.5 px-2.5"));
-      assert.ok(enhancedTableCode.includes("px-2.5 py-1.5 text-[10px]"));
-      assert.ok(enhancedTableCode.includes("border-b border-border/60 last:border-0 h-9"));
+      assert.ok(enhancedTableCode.includes("h-7.5 px-2"));
+      assert.ok(enhancedTableCode.includes("px-2 py-1 text-[10px]"));
+      assert.ok(enhancedTableCode.includes("hover:bg-muted/30 transition-colors border-b-0 h-7.5"));
+      assert.ok(enhancedTableCode.includes("finance-table__header"));
+      assert.ok(enhancedTableCode.includes("finance-table__body"));
 
-      assert.ok(profitViewCode.includes('className="finance-table w-full text-xs text-left border-collapse"'));
+      assert.ok(profitViewCode.includes('className="finance-table w-full text-[13px] sm:text-[14px] text-left border-collapse"'));
       assert.ok(profitViewCode.includes("finance-table__header"));
       assert.ok(profitViewCode.includes("finance-table__body"));
       assert.ok(profitViewCode.includes("finance-table__footer"));
 
-      assert.ok(labaRugiViewCode.includes('className="finance-table w-full text-xs text-left border-collapse"'));
+      assert.ok(labaRugiViewCode.includes('className="finance-table w-full min-w-[895px] text-[13px] sm:text-[14px] text-left border-collapse"'));
       assert.ok(labaRugiViewCode.includes("finance-table__header"));
       assert.ok(labaRugiViewCode.includes("finance-table__body"));
       assert.ok(labaRugiViewCode.includes("finance-table__footer"));
-
-      assert.ok(paymentSummaryCode.includes('className="finance-table w-full text-left text-xs border-collapse"'));
     });
   });
 

@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import { useRef } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { Printer, CheckCircle2, ShieldAlert, MessageCircle } from "lucide-react";
@@ -10,29 +10,6 @@ import { validateDocumentFinancialData } from "../../domain/finance/types";
 import { resolveOrderGeneralComponentBreakdown } from "../../domain/order/generalCostVariables";
 import { useSystemSettings } from "../data/systemSettingsStore";
 import { usePaymentMethods } from "../data/paymentMethodStore";
-
-export interface InvoiceA5Data {
-  orderNo?: string;
-  invoiceNo?: string;
-  customer?: string;
-  namaPemilik?: string;
-  nopol?: string;
-  layanan?: string;
-  samsat?: string;
-  tanggal?: string;
-  totalBiaya?: number;
-  dibayar?: number;
-  kurang?: number;
-  biayaJasa?: number;
-  pkb?: number;
-  swdkllj?: number;
-  opsenPkb?: number;
-  pnbp?: number;
-  statusPembayaran?: string;
-  metodePembayaran?: string;
-  noHp?: string;
-  alamat?: string;
-}
 
 interface InvoiceA5DialogProps {
   open: boolean;
@@ -403,28 +380,15 @@ export function InvoiceA5Dialog({ open, onOpenChange, data }: InvoiceA5DialogPro
   const orderNo = data.orderNo || data["Nomor Order"] || data["No Order"] || (typeof data.id === "string" && data.id.startsWith("ord:") ? data.id.slice(4) : (data["No Invoice"] || `ORD-${data.id || "001"}`));
   const invoiceNo = data["No Invoice"] || data.invoice || data.invoiceNo || (orderNo ? `INV/${orderNo.replace(/^ORD-/, "")}` : "INV-001");
 
-  // Financial figures
-  const uangMasuk = typeof data["Uang Masuk dari Konsumen"] === "number" 
-    ? data["Uang Masuk dari Konsumen"] 
-    : (data.dibayar ?? data.terbayar ?? 0);
-
-  const sisa = typeof data["Sisa Tagihan"] === "number"
-    ? data["Sisa Tagihan"]
-    : typeof data.Kekurangan === "number"
-    ? data.Kekurangan
-    : (data.sisaTagihan ?? data.sisa ?? data.kurang ?? 0);
-
   // Distinguish Data States (Phase B2.2, B2.4 & B2.5 Canonical Validation):
   const val = validateDocumentFinancialData(data);
   const isUnloaded = val.isUnloaded;
   const isInvalidData = val.isInvalidData;
   const isNoSnapshot = val.isNoSnapshot;
-  const isValidZero = val.isValidZero;
   const total = val.total;
   const dibayar = val.dibayar;
   const kurang = val.sisa;
   const isLunas = val.isLunas;
-  const isValidToPrint = val.isValidToPrint;
 
   const isCostVerified = Boolean(
     data.isCostVerified === true ||

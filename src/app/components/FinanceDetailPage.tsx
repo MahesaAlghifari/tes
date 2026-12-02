@@ -24,16 +24,10 @@ import {
   FileText,
   Eye,
   Download,
-  Car,
-  Building2,
   FolderOpen,
   MapPin,
   Receipt,
   User,
-  Phone,
-  Calendar,
-  Sparkles,
-  Layers,
   History,
   Clock,
   Upload,
@@ -75,15 +69,9 @@ import {
   isCashPaymentString,
 } from "../../domain/finance/paymentMethodCanonical";
 
-interface FieldDef {
-  key: string;
-  label: string;
-}
-
 interface FinanceDetailPageProps {
   subTabTitle: string;
   item: any;
-  columns?: FieldDef[];
   onBack: () => void;
   onEdit?: () => void;
   autoOpenVerifyInitialPayment?: boolean;
@@ -92,7 +80,6 @@ interface FinanceDetailPageProps {
 export function FinanceDetailPage({
   subTabTitle,
   item,
-  columns,
   onBack,
   onEdit,
   autoOpenVerifyInitialPayment = false,
@@ -606,7 +593,6 @@ export function FinanceDetailPage({
       profit = profitMetrics.netTransactionMargin !== 0 ? profitMetrics.netTransactionMargin : 0;
     }
   }
-  const cashback = partnerCashback;
 
   const statusPembayaran = hasLiveCanonical
     ? canonicalOrder

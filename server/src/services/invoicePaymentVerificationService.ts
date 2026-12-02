@@ -13,39 +13,6 @@ import { financeService, validatePaymentMethodSnapshot } from "./financeService"
 
 export { validatePaymentMethodSnapshot };
 
-export interface PaymentMethodSnapshot {
-  id: string;
-  nama_metode: string;
-  bank: string;
-  nama_rekening: string;
-  nomor_rekening: string;
-}
-
-export interface InvoicePaymentRow {
-  id: number;
-  payment_id: string | null;
-  invoice_no: string;
-  order_no: string | null;
-  nominal: number;
-  tanggal_bayar: string;
-  metode_pembayaran: string | null;
-  metode_pembayaran_id: string | null;
-  payment_method_snapshot: string | null;
-  status_verifikasi: string;
-  kas_kantor_id: number | null;
-  is_void: number;
-  created_at: string;
-}
-
-export interface IdempotencyRow {
-  key: string;
-  scope: string;
-  user_id: string | null;
-  resource_id: string | null;
-  request_hash: string;
-  response_json: string;
-}
-
 /**
  * Atomically verifies a customer invoice payment and posts Debit to Kas Kantor.
  * Single canonical write path backed by `financeService.verifyPayment`.

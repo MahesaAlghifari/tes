@@ -145,7 +145,6 @@ test("Phase B2.7: Residual Financial Defect Remediation Test Suite", async (t) =
       React.createElement(FinanceDetailPage, {
         subTabTitle: "Profit",
         item: profitItem,
-        columns: [],
         onBack: () => {},
       })
     );
@@ -179,7 +178,6 @@ test("Phase B2.7: Residual Financial Defect Remediation Test Suite", async (t) =
       React.createElement(FinanceDetailPage, {
         subTabTitle: "Profit",
         item: deficitItem,
-        columns: [],
         onBack: () => {},
       })
     );
@@ -208,7 +206,6 @@ test("Phase B2.7: Residual Financial Defect Remediation Test Suite", async (t) =
       React.createElement(FinanceDetailPage, {
         subTabTitle: "Profit",
         item: overpaidItem,
-        columns: [],
         onBack: () => {},
       })
     );
@@ -237,7 +234,6 @@ test("Phase B2.7: Residual Financial Defect Remediation Test Suite", async (t) =
       React.createElement(FinanceDetailPage, {
         subTabTitle: "Profit",
         item: promoItem,
-        columns: [],
         onBack: () => {},
       })
     );

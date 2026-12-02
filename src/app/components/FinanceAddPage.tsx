@@ -201,7 +201,7 @@ export function FinanceAddPage({
     error: pmError,
     refresh: refreshPaymentMethods,
   } = usePaymentMethods();
-  const _pricingStoreState = usePricingStore();
+  usePricingStore();
   const { operationalDefaults, hasSynced: hasSettingsSynced } = useSystemSettings();
   const wilayahAdministratifList = pricingStore.getWilayahAdministratifList();
 

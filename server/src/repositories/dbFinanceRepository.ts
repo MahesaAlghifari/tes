@@ -4,7 +4,7 @@
  */
 
 import crypto from "node:crypto";
-import { db, getDb, runInTransaction } from "../database/db";
+import { db, getDb } from "../database/db";
 import type { DatabaseSync } from "node:sqlite";
 import { ApiError } from "../middleware/errorHandler";
 import { isValidCanonicalPaymentId, formatScopedIdempotencyKey } from "../utils/canonicalHasher";
@@ -472,7 +472,6 @@ export class DbFinanceRepository {
         const overpayment = Math.max(0, paid - total);
         const rawBiayaSamsat = Number(inv.biayaSamsat ?? (inv as any).biaya_samsat ?? 0);
         const rawBiayaLainnya = Math.max(0, Number((inv as any).biayaLainnya ?? (inv as any).biaya_lainnya ?? 0));
-        const totalDirectCost = rawBiayaSamsat + rawBiayaLainnya;
 
         const isExplicitZero = Boolean(
           inv.isExplicitZero ||
@@ -902,7 +901,6 @@ export class DbFinanceRepository {
     const cashbackNominal = Number(invoice.cashback ?? (existing as any)?.cashback ?? 0);
     const cashbackStatus = (invoice.cashbackStatus || (existing as any)?.cashbackStatus || (cashbackNominal > 0 ? "PENDING" : "APPROVED")) as string;
     const biayaLainnya = Number((invoice as any).biayaLainnya ?? (invoice as any).biaya_lainnya ?? (existing as any)?.biayaLainnya ?? (existing as any)?.biaya_lainnya ?? 0);
-    const totalDirectOutlay = Math.max(0, biayaSamsat) + Math.max(0, biayaLainnya);
     
     const biayaJasa = Number((invoice as any).biayaJasa ?? (existing as any)?.biayaJasa ?? 0);
     const biayaAntarJemput = Number((invoice as any).biayaAntarJemput ?? (existing as any)?.biayaAntarJemput ?? 0);
@@ -1005,7 +1003,6 @@ export class DbFinanceRepository {
     });
     const isAnomaly = saveProfitEval.isAnomaly;
     const isCostHoldPending = saveProfitEval.isCostHoldPending;
-    const matchedCOGS = saveProfitEval.matchedCOGS;
     const maxProfit = saveProfitEval.grossProfit;
     const profitFinal = isAnomaly || isCostHoldPending
       ? 0

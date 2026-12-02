@@ -6,11 +6,13 @@ import path from 'path';
 describe('MASTER LAYANAN + FINANCE PROFIT & LABA RUGI — UI/UX AND FUNCTIONAL IMPROVEMENT', () => {
   const masterLayananPath = path.resolve('src/app/components/MasterLayanan.tsx');
   const financeContentPath = path.resolve('src/app/components/FinanceContent.tsx');
-  const paymentSummaryPath = path.resolve('src/app/components/FinancePaymentMethodSummary.tsx');
+  const profitViewPath = path.resolve('src/app/components/finance/ProfitReconciliationView.tsx');
+  const labaRugiViewPath = path.resolve('src/app/components/finance/LabaRugiStatementView.tsx');
 
   const masterLayananCode = fs.readFileSync(masterLayananPath, 'utf8');
   const financeContentCode = fs.readFileSync(financeContentPath, 'utf8');
-  const paymentSummaryCode = fs.readFileSync(paymentSummaryPath, 'utf8');
+  const profitViewCode = fs.readFileSync(profitViewPath, 'utf8');
+  const labaRugiViewCode = fs.readFileSync(labaRugiViewPath, 'utf8');
 
   // ==========================================
   // PHASE 1 — MASTER DATA > LAYANAN
@@ -62,117 +64,118 @@ describe('MASTER LAYANAN + FINANCE PROFIT & LABA RUGI — UI/UX AND FUNCTIONAL I
   // ==========================================
   // PHASE 2 — FINANCE > PROFIT
   // ==========================================
-  it('Phase 2: Finance Profit layout, filters, and standard FinanceSummary', () => {
-    // 1. Filter labels in PaymentMethodSummary are normalized (not overly tiny)
+  it('Phase 2: Finance Profit layout, trend panel, and standardized reconciliation table', () => {
+    // 1. FinanceContent delegates tab === "profit" to ProfitReconciliationView
     assert.ok(
-      paymentSummaryCode.includes('text-xs font-medium text-foreground/80'),
-      'Filter labels must use readable text-xs font-medium'
+      financeContentCode.includes('if (tab === "profit")') &&
+        financeContentCode.includes('<ProfitReconciliationView />'),
+      'FinanceContent must delegate profit tab to ProfitReconciliationView'
     );
 
-    // 2. Summary table cells in PaymentMethodSummary have proper tabular-nums and padding
+    // 2. ProfitReconciliationView renders sales trend chart and table card
     assert.ok(
-      paymentSummaryCode.includes('font-mono tabular-nums font-semibold text-emerald-600'),
-      'Total Uang Masuk cells must use font-mono tabular-nums font-semibold'
+      profitViewCode.includes('<SalesTrendChartPanel'),
+      'Profit view must include SalesTrendChartPanel'
+    );
+    assert.ok(
+      profitViewCode.includes('Tabel Rekapitulasi Profit per Jenis Pengurusan'),
+      'Profit view must render Tabel Rekapitulasi Profit per Jenis Pengurusan'
+    );
+    assert.ok(
+      profitViewCode.includes('app-table-scroll overflow-x-auto overflow-y-auto max-h-[540px]'),
+      'Profit table container must use standardized scrollable container'
     );
 
-    // 3. Profit table card uses standardized maximized viewport height
+    // 3. Standardized .finance-table structure and footer grandTotals
     assert.ok(
-      financeContentCode.includes('md:h-[calc(100vh-140px)] min-h-[500px] flex flex-col shrink-0'),
-      'Profit table card must use standardized viewport height'
+      profitViewCode.includes('finance-table__header') &&
+        profitViewCode.includes('finance-table__body') &&
+        profitViewCode.includes('finance-table__footer'),
+      'Profit table must use standardized .finance-table header/body/footer classes'
+    );
+    assert.ok(
+      profitViewCode.includes('Jumlah Berkas') &&
+        profitViewCode.includes('Jumlah Uang Masuk') &&
+        profitViewCode.includes('Jumlah Uang Keluar') &&
+        profitViewCode.includes('Total Profit') &&
+        profitViewCode.includes('Margin %'),
+      'Profit table must contain all required summary columns'
+    );
+    assert.ok(
+      profitViewCode.includes('TOTAL KESELURUHAN (SESUAI FILTER)') &&
+        profitViewCode.includes('grandTotals.totalUangMasuk') &&
+        profitViewCode.includes('grandTotals.totalUangKeluar') &&
+        profitViewCode.includes('grandTotals.totalProfit'),
+      'Profit table footer must render grandTotals summary row'
     );
 
-    // 4. Extract profit section accurately
-    const profitStart = financeContentCode.indexOf('if (tab === "profit") {');
-    const profitEnd = financeContentCode.indexOf('if (tab === "kas-messenger") {', profitStart);
-    const profitSection = financeContentCode.slice(profitStart, profitEnd);
-
+    // 4. Assert manual decorative ArrowUpRight icon cards are not in Profit view
     assert.ok(
-      profitSection.includes('<FinanceSummary'),
-      'Profit tab must use standardized FinanceSummary below the table'
-    );
-    assert.ok(
-      profitSection.includes('id: "total-uang-masuk"'),
-      'Must contain Total Uang Masuk summary item'
-    );
-    assert.ok(
-      profitSection.includes('id: "total-biaya-samsat"'),
-      'Must contain Total Biaya Pokok Samsat summary item'
-    );
-    assert.ok(
-      profitSection.includes('id: "total-gross-margin"'),
-      'Must contain Total Gross Service Margin summary item'
-    );
-
-    // 5. Assert manual icon cards were removed from Profit tab
-    assert.ok(
-      !profitSection.includes('<ArrowUpRight className="w-5 h-5" />'),
-      'Decorative ArrowUpRight icon must not be in Profit summary'
+      !profitViewCode.includes('<ArrowUpRight className="w-5 h-5" />'),
+      'Decorative ArrowUpRight icon must not be in Profit view'
     );
   });
 
   // ==========================================
   // PHASE 3 — FINANCE > LABA RUGI
   // ==========================================
-  it('Phase 3: Finance Laba Rugi two layers, cash flow reconciliation, and FinanceSummary', () => {
-    const labaRugiStart = financeContentCode.indexOf('if (tab === "laba-rugi") {');
-    const labaRugiEnd = financeContentCode.indexOf('if (tab === "belum-bayar") {', labaRugiStart);
-    const labaRugiSection = financeContentCode.slice(labaRugiStart, labaRugiEnd);
-
-    // 1. Layer 1: Cash Basis exists with 3 cards
+  it('Phase 3: Finance Laba Rugi waterfall, financial matrix, accrual toggles, and Net P&L summary', () => {
+    // 1. FinanceContent delegates tab === "laba-rugi" to LabaRugiStatementView
     assert.ok(
-      labaRugiSection.includes('Lapisan 1: Cash Basis'),
-      'Must contain Lapisan 1: Cash Basis'
-    );
-    assert.ok(
-      labaRugiSection.includes('Kas Kantor'),
-      'Must contain Kas Kantor card'
-    );
-    assert.ok(
-      labaRugiSection.includes('Kas Messenger'),
-      'Must contain Kas Messenger card'
-    );
-    assert.ok(
-      labaRugiSection.includes('Rekap Arus Kas Bersih'),
-      'Must contain Rekap Arus Kas Bersih card'
+      financeContentCode.includes('if (tab === "laba-rugi")') &&
+        financeContentCode.includes('<LabaRugiStatementView />'),
+      'FinanceContent must delegate laba-rugi tab to LabaRugiStatementView'
     );
 
-    // 2. Layer 2: Accrual / P&L exists
+    // 2. Waterfall panel & Rekapitulasi Finansial table with 3 sources and 6 columns
     assert.ok(
-      labaRugiSection.includes('Lapisan 2: Akrual / P&L'),
-      'Must contain Lapisan 2: Akrual / P&L'
+      labaRugiViewCode.includes('<LabaRugiWaterfallPanel'),
+      'Laba Rugi view must render LabaRugiWaterfallPanel'
     );
     assert.ok(
-      labaRugiSection.includes('Grafik perbandingan pendapatan & pengeluaran'),
-      'Must contain comparative chart'
-    );
-
-    // 3. Pending transactions and P&L summaries use standardized FinanceSummary
-    assert.ok(
-      labaRugiSection.includes('Rekonsiliasi Transaksi Terpending'),
-      'Must contain Pending Transactions Reconciliation section'
+      labaRugiViewCode.includes('Tabel Rekapitulasi Finansial'),
+      'Must contain Tabel Rekapitulasi Finansial'
     );
     assert.ok(
-      labaRugiSection.includes('Ringkasan Kinerja Laba Rugi Sah'),
-      'Must contain Net P&L Summary section'
+      labaRugiViewCode.includes('Data Penjualan') &&
+        labaRugiViewCode.includes('Kas Kantor') &&
+        labaRugiViewCode.includes('Kas Messenger'),
+      'Must contain all 3 transaction sources (Data Penjualan, Kas Kantor, Kas Messenger)'
     );
     assert.ok(
-      labaRugiSection.includes('id: "pending-unpaid"') &&
-      labaRugiSection.includes('id: "pending-profit"') &&
-      labaRugiSection.includes('id: "pending-cashback"'),
-      'Pending indicators must be rendered via FinanceSummary'
+      labaRugiViewCode.includes('Uang Masuk') &&
+        labaRugiViewCode.includes('Uang Keluar') &&
+        labaRugiViewCode.includes('Profit Terpending') &&
+        labaRugiViewCode.includes('Cashback Terpending') &&
+        labaRugiViewCode.includes('Tagihan Customer'),
+      'Must contain all financial matrix columns'
     );
     assert.ok(
-      labaRugiSection.includes('id: "total-penerimaan-sah"') &&
-      labaRugiSection.includes('id: "total-beban-pengeluaran"') &&
-      labaRugiSection.includes('id: "laba-rugi-bersih"'),
-      'Net P&L metrics must be rendered via FinanceSummary'
+      labaRugiViewCode.includes('finance-table__header') &&
+        labaRugiViewCode.includes('finance-table__body') &&
+        labaRugiViewCode.includes('finance-table__footer'),
+      'Laba Rugi table must use standardized .finance-table classes'
     );
 
-    // 4. Breakdown Cards: Rincian Pendapatan & Rincian Beban
+    // 3. Accrual component toggles (Komponen yang Diperhitungkan)
     assert.ok(
-      labaRugiSection.includes('Rincian Pendapatan Sah') &&
-      labaRugiSection.includes('Rincian Beban & Pengeluaran Sah'),
-      'Must contain refined breakdown cards'
+      labaRugiViewCode.includes('Komponen yang Diperhitungkan'),
+      'Must contain Komponen yang Diperhitungkan section'
+    );
+    assert.ok(
+      labaRugiViewCode.includes('includeProfitPending') &&
+        labaRugiViewCode.includes('includeCashbackPending') &&
+        labaRugiViewCode.includes('includeTagihanCustomer'),
+      'Must wire toggles for Profit Terpending, Cashback Terpending, and Tagihan Customer'
+    );
+
+    // 4. Net P&L Summary & Drill-Down modal
+    assert.ok(
+      labaRugiViewCode.includes('Laba Rugi Bersih') &&
+        labaRugiViewCode.includes('Surplus Usaha') &&
+        labaRugiViewCode.includes('Defisit Operasional') &&
+        labaRugiViewCode.includes('finalLabaBersih'),
+      'Must contain bottom Laba Rugi Bersih summary card with surplus/deficit badge'
     );
   });
 
@@ -187,18 +190,39 @@ describe('MASTER LAYANAN + FINANCE PROFIT & LABA RUGI — UI/UX AND FUNCTIONAL I
     assert.ok(masterLayananCode.includes('handleAddRequirement'), 'Add requirement handler must be wired');
     assert.ok(masterLayananCode.includes('handleRemoveRequirement'), 'Remove requirement handler must be wired');
 
-    // Profit controls
-    assert.ok(financeContentCode.includes('selectedMethod={profitPaymentFilter}'), 'Payment method filter must be wired');
-    assert.ok(financeContentCode.includes('startDate={profitStartDate}'), 'Start date filter must be wired');
-    assert.ok(financeContentCode.includes('endDate={profitEndDate}'), 'End date filter must be wired');
-    assert.ok(financeContentCode.includes('selectedStatus={profitPengurusanFilter}'), 'Pengurusan filter must be wired');
-    assert.ok(financeContentCode.includes('setViewingItem({ item, subTabTitle: "Profit"'), 'Transaction detail viewer must be wired');
+    // Profit controls (in ProfitReconciliationView)
+    assert.ok(
+      profitViewCode.includes('value={selectedMethod} onValueChange={setSelectedMethod}'),
+      'Payment method filter must be wired'
+    );
+    assert.ok(
+      profitViewCode.includes('value={selectedCategory} onValueChange={setSelectedCategory}'),
+      'Pengurusan filter must be wired'
+    );
+    assert.ok(
+      profitViewCode.includes('handleSelectPeriodMode') &&
+        profitViewCode.includes('handleApplyCustomPeriod') &&
+        profitViewCode.includes('resetFilters'),
+      'Period preset, custom period, and reset controls must be wired'
+    );
+    assert.ok(profitViewCode.includes('toggleBreakdown(group.categoryKey)'), 'Row payment breakdown toggle must be wired');
+    assert.ok(profitViewCode.includes('handleExportPDF("download")'), 'Profit PDF export must be wired');
 
-    // Laba Rugi controls
-    assert.ok(financeContentCode.includes('setFilterPeriod'), 'Period selector must be wired');
-    assert.ok(financeContentCode.includes('setLrCustomStartDate'), 'Custom start date must be wired');
-    assert.ok(financeContentCode.includes('setLrCustomEndDate'), 'Custom end date must be wired');
-    assert.ok(financeContentCode.includes('setIsMessengerBreakdownOpen'), 'Messenger breakdown toggle must be wired');
-    assert.ok(financeContentCode.includes('setIsAnomalyDrawerOpen'), 'Anomaly drawer toggle must be wired');
+    // Laba Rugi controls (in LabaRugiStatementView)
+    assert.ok(
+      labaRugiViewCode.includes('activePreset') &&
+        labaRugiViewCode.includes('handleSelectPreset') &&
+        labaRugiViewCode.includes('handleApplyCustomPeriod') &&
+        labaRugiViewCode.includes('resetPeriodFilter'),
+      'Laba Rugi period selector, custom period, and reset controls must be wired'
+    );
+    assert.ok(labaRugiViewCode.includes('openDrillDown('), 'Transaction drill-down modal opener must be wired');
+    assert.ok(
+      labaRugiViewCode.includes('onCheckedChange={setIncludeProfitPending}') &&
+        labaRugiViewCode.includes('onCheckedChange={setIncludeCashbackPending}') &&
+        labaRugiViewCode.includes('onCheckedChange={setIncludeTagihanCustomer}'),
+      'Accrual toggles must be wired'
+    );
+    assert.ok(labaRugiViewCode.includes('handleExportPDF("download")'), 'Laba Rugi PDF export must be wired');
   });
 });

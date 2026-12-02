@@ -10,8 +10,10 @@ export function securityHeaders(req: Request, res: Response, next: NextFunction)
   // Prevent MIME type sniffing
   res.setHeader("X-Content-Type-Options", "nosniff");
 
-  // Clickjacking protection: only allow same origin frames
-  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  // Clickjacking protection on API responses; allow SPA shell inside preview iframes
+  if (req.path.startsWith("/api")) {
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  }
 
   // Modern XSS filter directive
   res.setHeader("X-XSS-Protection", "0");

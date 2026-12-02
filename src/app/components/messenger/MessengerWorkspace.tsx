@@ -5,7 +5,6 @@ import {
   Truck,
   Building2,
   Receipt,
-  User,
   Settings as SettingsIcon,
   ArrowLeft,
 } from "lucide-react";

@@ -108,21 +108,6 @@ function extractToken(req: Request): string {
 }
 
 /**
- * Optional authentication: decodes token if provided, but does not block anonymous requests.
- */
-export function authenticateToken(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-  const token = extractToken(req);
-  if (!token) {
-    req.user = null;
-    return next();
-  }
-
-  const result = validateTokenAndUser(token);
-  req.user = result.valid ? result.userPayload : null;
-  next();
-}
-
-/**
  * Mandatory authentication: rejects any request lacking a valid, verified JWT
  * or belonging to a deleted / non-active user.
  */

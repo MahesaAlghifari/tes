@@ -10,7 +10,7 @@
  * - Safe fallback and error handling
  */
 
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import {
   Dialog,
   DialogContent,
@@ -30,12 +30,8 @@ import {
   Clock,
   Ban,
   Trash2,
-  FileText,
-  DollarSign,
   RefreshCw,
   AlertCircle,
-  X,
-  UserCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 

@@ -256,10 +256,9 @@ class ServiceStore {
   private isDataStale = false;
   private lastFetchedAuthKey: string | null = null;
   private activeFetchPromise: Promise<void> | null = null;
-  private permissionUnsubscribe: (() => void) | null = null;
 
   constructor() {
-    this.permissionUnsubscribe = permissionStore.subscribe(() => {
+    permissionStore.subscribe(() => {
       this.handlePermissionStateChange();
     });
     if (typeof window !== "undefined" && this.canFetchFromApi()) {

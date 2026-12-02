@@ -6,7 +6,7 @@
  * Manages cache synchronized with the backend and handles optimistic updates with rollback.
  */
 
-import { SystemUser, IUserDataProvider, AuthUserSession, AuthResult, AuthErrorCode } from "../../domain/user/types";
+import { SystemUser, IUserDataProvider, AuthUserSession, AuthResult } from "../../domain/user/types";
 import { APP_CONFIG } from "../../app/config/appConfig";
 import { permissionStore } from "../../app/data/permissionStore";
 

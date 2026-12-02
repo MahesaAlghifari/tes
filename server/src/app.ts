@@ -37,6 +37,7 @@ import { systemSettingsRouter } from "./routes/systemSettingsRoutes";
 
 export interface CreateAppOptions {
   skipSchemaInit?: boolean;
+  mountFrontendMiddleware?: (app: Express) => void;
 }
 
 export function createApp(options?: CreateAppOptions): Express {
@@ -88,18 +89,32 @@ export function createApp(options?: CreateAppOptions): Express {
   // 2. Hardened CORS Configuration (Milestone 9)
   const allowedOrigins = CONFIG.getAllowedOrigins();
   app.use(
-    cors({
-      origin: (origin, callback) => {
-        // Allow requests with no origin (e.g. mobile apps, test agents, curl)
-        if (!origin) return callback(null, true);
-        if (allowedOrigins.includes(origin) || allowedOrigins.includes("*")) {
-          return callback(null, true);
+    cors((req, callback) => {
+      const origin = req.headers.origin;
+      const corsBase = {
+        credentials: true,
+        methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "X-Idempotency-Key", "x-idempotency-key", "Accept", "Cache-Control", "cache-control"],
+      };
+      // Allow requests with no origin (e.g. mobile apps, test agents, curl)
+      if (!origin) return callback(null, { ...corsBase, origin: true });
+
+      // Allow same-origin requests (e.g. unified SPA + API behind proxy domains)
+      const rawHost = req.headers["x-forwarded-host"] || req.headers.host || "";
+      const reqHost = (Array.isArray(rawHost) ? rawHost[0] : rawHost).split(",")[0].trim();
+      let isSameOrigin = false;
+      try {
+        if (reqHost && new URL(origin).host === reqHost) {
+          isSameOrigin = true;
         }
-        return callback(new Error(`CORS Error: Origin '${origin}' is not authorized.`));
-      },
-      credentials: true,
-      methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "X-Idempotency-Key", "x-idempotency-key", "Accept", "Cache-Control", "cache-control"],
+      } catch {
+        // invalid origin URL
+      }
+
+      if (isSameOrigin || allowedOrigins.includes(origin) || allowedOrigins.includes("*")) {
+        return callback(null, { ...corsBase, origin: true });
+      }
+      return callback(new Error(`CORS Error: Origin '${origin}' is not authorized.`));
     })
   );
 
@@ -212,6 +227,11 @@ export function createApp(options?: CreateAppOptions): Express {
       }
       return next();
     });
+  }
+
+  // Mount optional dev frontend middleware (e.g. Vite middlewareMode in unified dev server)
+  if (options?.mountFrontendMiddleware) {
+    options.mountFrontendMiddleware(app);
   }
 
   // 404 handler for unknown routes

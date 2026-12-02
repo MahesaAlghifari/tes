@@ -12,7 +12,7 @@ import { DataTableShell, DataTableToolbar, DataTableEmptyRow } from "./ui/data-t
 import { Eye, KeyRound, CheckCircle2, UserCheck, UserX, Shield, Copy, Check, AlertTriangle, RefreshCw, Loader2, Trash2, Users, Globe, MapPin, Phone, ExternalLink } from "lucide-react";
 import { PermanentErasureDialog } from "./PermanentErasureDialog";
 import { toast } from "sonner";
-import { useKaryawanPengguna, PenggunaRecord, karyawanPenggunaAdapter } from "../data/karyawanPenggunaAdapter";
+import { useKaryawanPengguna, PenggunaRecord } from "../data/karyawanPenggunaAdapter";
 import { APP_CONFIG } from "../config/appConfig";
 import { cn } from "./ui/utils";
 
@@ -185,7 +185,6 @@ export function ManajemenPengguna() {
   const hasActiveFilters = Boolean(searchTerm || filterStatus !== "all" || filterJabatan !== "all");
 
   // Pagination calculation
-  const totalPages = Math.max(1, Math.ceil(filteredData.length / itemsPerPage));
   const startIndex = (currentPage - 1) * itemsPerPage;
   const paginatedData = filteredData.slice(startIndex, startIndex + itemsPerPage);
 

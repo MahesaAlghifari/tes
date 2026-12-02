@@ -9,7 +9,6 @@ import { orderService } from "../services/orderService";
 import { orderCorrectionService } from "../services/orderCorrectionService";
 import { ApiError } from "../middleware/errorHandler";
 import { resolveCanonicalActorEmployeeId } from "../utils/actorResolver";
-import { dbPermissionRepository } from "../repositories/dbPermissionRepository";
 import { extractIdempotencyKey } from "../utils/idempotency";
 
 export async function getOrders(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {

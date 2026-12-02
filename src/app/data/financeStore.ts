@@ -8,7 +8,6 @@ import { auditLog } from "../utils/auditLog";
 import { permissionStore } from "./permissionStore";
 import { financeRepository } from "../../data/repositories/financeRepository";
 import { APP_CONFIG } from "../config/appConfig";
-import { parseDateSafe } from "./dashboardAdapter";
 import {
   ProfitItem,
   KasMessengerItem,
@@ -152,9 +151,6 @@ class FinanceStore {
   private pengeluaran: PengeluaranItem[];
   private profitData: ProfitItem[];
   private labaRugiData: LabaRugiMonthlyItem[];
-  private unsubscribeRepo?: () => void;
-  private unsubscribeOrderRepo?: () => void;
-  private unsubscribePermission?: () => void;
   private lastReimbursementAuthKey: string | null = null;
   private hasLoadedReimbursements = false;
   private lastReimbursementFetchedAt = 0;
@@ -198,17 +194,17 @@ class FinanceStore {
       "cashback-terpending": [],
     };
     this.syncFromRepository();
-    this.unsubscribeRepo = financeRepository.subscribe(() => {
+    financeRepository.subscribe(() => {
       this.syncFromRepository();
     });
 
     // Subscribe to order repository updates to project orders into Data Penjualan reactively
-    this.unsubscribeOrderRepo = orderRepository.subscribe(() => {
+    orderRepository.subscribe(() => {
       this.notify();
     });
 
     // Clear reimbursement session state on logout/failure; sync only after permission hydration succeeds
-    this.unsubscribePermission = permissionStore.subscribe(() => {
+    permissionStore.subscribe(() => {
       const authStatus = permissionStore.getSessionAuthStatus();
       if (authStatus === "unauthenticated" || authStatus === "forbidden") {
         this.reimbursementRequests = [];
@@ -767,10 +763,6 @@ class FinanceStore {
           Boolean(ord && (ord.currentStageName === "Dibatalkan" || (ord as any).isCancelled));
 
         const grossPaid = Number(inv.terbayar ?? inv.dibayar ?? ord?.payment?.dibayar ?? 0);
-        const refundedAmt = Number((inv as any).refundedAmount ?? 0);
-        const netUangMasuk = (inv as any).uangMasuk !== undefined
-          ? Number((inv as any).uangMasuk)
-          : Math.max(0, grossPaid - refundedAmt);
         const paid = grossPaid;
         const overpaymentFromInv = Number(inv.overpayment || 0);
 
@@ -1105,10 +1097,6 @@ class FinanceStore {
           : (biayaPokok + biayaJasa + biayaAntarJemput + biayaLainnya);
 
         const grossPaid = Number(inv.terbayar ?? inv.dibayar ?? ord?.payment?.dibayar ?? 0);
-        const refundedAmt = Number((inv as any).refundedAmount ?? 0);
-        const netUangMasuk = (inv as any).uangMasuk !== undefined
-          ? Number((inv as any).uangMasuk)
-          : Math.max(0, grossPaid - refundedAmt);
         const paid = grossPaid;
         const remaining = Math.max(0, total - paid);
 
@@ -1140,10 +1128,6 @@ class FinanceStore {
           : (biayaPokok + biayaJasa + biayaAntarJemput + biayaLainnya);
 
         const grossPaid = Number(inv.terbayar ?? inv.dibayar ?? ord?.payment?.dibayar ?? 0);
-        const refundedAmt = Number((inv as any).refundedAmount ?? 0);
-        const netUangMasuk = (inv as any).uangMasuk !== undefined
-          ? Number((inv as any).uangMasuk)
-          : Math.max(0, grossPaid - refundedAmt);
         const paid = grossPaid;
         const remaining = Math.max(0, total - paid);
         const actualStatus: PaymentStatus = paid > 0 ? "Kurang Bayar" : "Belum Bayar";
@@ -4837,7 +4821,7 @@ class FinanceStore {
   }
 
   public async deleteContractDataAsync(
-    category: PenjualanContractCategory,
+    _category: PenjualanContractCategory,
     id: number | string,
     explicitOrderNo?: string
   ): Promise<boolean> {

@@ -1,4 +1,3 @@
-import React from "react";
 import { formatRupiah } from "../../utils/financeFormatters";
 import { cn } from "../ui/utils";
 

@@ -20,14 +20,12 @@ import {
   Clock,
   MessageCircle,
   ExternalLink,
-  AlertCircle,
   CheckCircle2,
   XCircle,
-  Phone,
   RefreshCw,
 } from "lucide-react";
-import { useNotifications, NotificationItem } from "../data/notificationAdapter";
-import { useNotificationSettings, NotificationLogItem } from "../data/notificationSettingsStore";
+import { useNotifications } from "../data/notificationAdapter";
+import { useNotificationSettings } from "../data/notificationSettingsStore";
 import { toast } from "sonner";
 import { cn } from "./ui/utils";
 

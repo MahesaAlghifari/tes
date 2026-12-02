@@ -1,5 +1,4 @@
 // Audit Log Utility for tracking real user & system actions with Persistent API Sync
-import { useState, useEffect } from "react";
 import { APP_CONFIG } from "../config/appConfig";
 import { permissionStore } from "../data/permissionStore";
 
@@ -20,7 +19,6 @@ class AuditLogService {
   private logs: AuditLogEntry[] = [];
   private counter = 0;
   private listeners: Set<() => void> = new Set();
-  private isInitialized = false;
   private isLoadingState = false;
   private lastError: string | null = null;
   private isDataStale = false;
@@ -93,7 +91,6 @@ class AuditLogService {
             details: r.details,
             metadata: r.metadata,
           }));
-          this.isInitialized = true;
           this.hasSuccessfullyLoaded = true;
           this.lastError = null;
           this.isDataStale = false;

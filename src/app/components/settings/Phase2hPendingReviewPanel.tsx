@@ -274,7 +274,6 @@ const STATIC_REVIEW_ITEMS: PendingReviewItemSpec[] = [
     ],
     consumers: [
       "InvoiceA5Dialog.tsx",
-      "InvoiceDialog.tsx",
       "KwitansiA5Dialog.tsx",
       "VoucherRefundDialog.tsx",
       "DetailOrderPrintDialog.tsx",

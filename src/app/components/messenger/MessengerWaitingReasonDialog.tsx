@@ -11,7 +11,7 @@ import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { AlertCircle, Clock } from "lucide-react";
-import { WAITING_REASONS, SAMSAT_WAITING_REASONS, WaitingReason, SamsatWaitingReason } from "../../../domain/messenger/types";
+import { SAMSAT_WAITING_REASONS, WaitingReason } from "../../../domain/messenger/types";
 import { toast } from "sonner";
 
 interface MessengerWaitingReasonDialogProps {

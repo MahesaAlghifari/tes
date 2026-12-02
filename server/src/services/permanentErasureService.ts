@@ -544,7 +544,6 @@ export class PermanentErasureService {
     const personalFiles = this.identifyPersonalFiles(target);
     const queuedJobIds: string[] = [];
 
-    const targetKey = String(target.userId || target.employeeId);
     for (const file of personalFiles) {
       const jobId = `JOB-DEL-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
       dbInstance

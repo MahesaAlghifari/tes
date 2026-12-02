@@ -452,7 +452,7 @@ test("PHASE 2H BUSINESS CONFIGURATION REVIEW & SSOT COMPLETION SUITE (Isolated D
       assert.ok(ssotPanelSrc.includes("Review 7 Kelompok Pending"));
 
       for (const dialogRel of [
-        "src/app/components/InvoiceDialog.tsx",
+        "src/app/components/InvoiceA5Dialog.tsx",
         "src/app/components/KwitansiA5Dialog.tsx",
         "src/app/components/VoucherRefundDialog.tsx",
         "src/app/components/DetailOrderPrintDialog.tsx",

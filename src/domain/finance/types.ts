@@ -336,7 +336,6 @@ export function classifyCost(
   return "ESTIMATED_COST";
 }
 
-export type PayoutType = "KELEBIHAN" | "KOMISI" | "ALL";
 export type PayoutTransactionStatus = "PROCESSED" | "VOIDED";
 
 export interface PayoutTransactionRecord {

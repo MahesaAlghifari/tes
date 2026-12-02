@@ -366,17 +366,6 @@ export const GENERAL_COMPONENT_METADATA: Record<
   },
 };
 
-export const NOMINAL_SOURCE_MODE_OPTIONS: ReadonlyArray<{
-  value: GeneralNominalSourceMode;
-  label: string;
-}> = [
-  { value: "manual", label: "Manual (Isi di Order)" },
-  { value: "fixed", label: "Nominal Tetap (Rp)" },
-  { value: "percentage_pkb", label: "Persentase (%) dari PKB" },
-  { value: "percentage_njkb", label: "Persentase (%) dari NJKB" },
-  { value: "template_rule", label: "Aturan Rumus Template" },
-];
-
 /**
  * Canonical mapper resolving an EstimationComponentRule (or id/ruleId pair) to its
  * General Cost Variable key when applicable. Returns undefined for overdue/derived

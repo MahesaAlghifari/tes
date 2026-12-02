@@ -43,7 +43,6 @@ export function MasterLayanan() {
   const [editingService, setEditingService] = useState<ServiceItem | null>(null);
 
   // Form states inside edit dialog
-  const [formNama, setFormNama] = useState("");
   const [formDeskripsi, setFormDeskripsi] = useState("");
   const [formRequirements, setFormRequirements] = useState<string[]>([]);
   const [formHariMin, setFormHariMin] = useState<string>("");
@@ -63,7 +62,6 @@ export function MasterLayanan() {
 
   const handleOpenEdit = (svc: ServiceItem) => {
     setEditingService(svc);
-    setFormNama(svc.nama_layanan);
     setFormDeskripsi(svc.deskripsi || "");
     setFormRequirements([...(svc.requirements || [])]);
     setFormHariMin(svc.estimasi_hari_min !== null && svc.estimasi_hari_min !== undefined ? String(svc.estimasi_hari_min) : "");

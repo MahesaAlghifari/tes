@@ -15,7 +15,7 @@ initDatabase({ runSchema: true, allowOperationalWrite: true });
 
 const app = createApp({ skipSchemaInit: true });
 
-const server = app.listen(CONFIG.PORT, () => {
+const server = app.listen(CONFIG.PORT, "0.0.0.0", () => {
   console.log(`[SUN89 Backend] Server started successfully.`);
   console.log(`[SUN89 Backend] Version: 1.0.0 (Phase 7.7 Baseline)`);
   console.log(`[SUN89 Backend] Environment: ${CONFIG.NODE_ENV}`);

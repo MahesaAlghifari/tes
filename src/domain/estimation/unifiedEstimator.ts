@@ -34,17 +34,6 @@ import {
 } from "../pricing/pricingResolver";
 import { extractEnginePkbAndOpsenFromEstimation } from "../order/generalCostVariables";
 
-export const DOCUMENTED_PENDING_BUSINESS_DECISIONS = {
-  rounding:
-    "SEPARATE_SAMSAT_AND_GRAND (BuatOrder & Simulasi) vs SINGLE_GRAND_TOTAL_INTO_SAMSAT (Public API) — preserved per channel pending single rounding policy approval.",
-  publicPkbIncludesOpsen:
-    "Public costSnapshot.pkb preserves PKB + OPSEN + Denda PKB while Admin BuatOrder tracks opsenPkb separately — preserved pending API contract alignment.",
-  publicUnconfiguredFallback:
-    "Public estimator retains baseline fallback when service_pricing_configs row is missing, while BuatOrder blocks submission.",
-  publicFreeBbnDefault:
-    "Public estimator defaults freeBbn=true unless explicitly supplied.",
-} as const;
-
 export type EstimationRoundingPolicy =
   | "SINGLE_GRAND_TOTAL_INTO_SAMSAT"
   | "SEPARATE_SAMSAT_AND_GRAND";

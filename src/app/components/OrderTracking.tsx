@@ -3,9 +3,8 @@ import type { DocumentItem } from "../../domain/document/types";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { Textarea } from "./ui/textarea";
 import { Label } from "./ui/label";
-import { Badge, getStatusBadgeClass } from "./ui/badge";
+import { Badge } from "./ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -60,7 +59,6 @@ import {
 } from "../../domain/order/stageDeliveryProjection";
 import { OrderDocumentListSection } from "./OrderDocumentListSection";
 import {
-  getCanonicalOrderDocumentRequirements,
   resolveOrderNewDocuments,
   resolveOrderOldDocuments,
   type ResolvedOldDocumentSlot,
@@ -86,7 +84,6 @@ import {
   AlertCircle,
   Upload,
   FileText,
-  Phone,
   Car,
   Calendar,
   Check,
@@ -97,8 +94,6 @@ import {
   FileUp,
   ExternalLink,
   ShieldAlert,
-  Plus,
-  Trash2,
   CreditCard,
   Info,
   Receipt,
@@ -122,9 +117,7 @@ import {
   PaymentProof,
   StageName,
   StructuredAddress,
-  SamsatProcessItem,
   CustomCostItem,
-  STAGES,
 } from "../data/orderStore";
 import {
   recoverSamsatPickupKendalaAction,
@@ -141,7 +134,6 @@ export interface VerificationUploadedDoc {
   uploadedAt: string;
   uploadedBy?: string;
 }
-import { financeStore } from "../data/financeStore";
 import {
   hargaDasarMutasiKeluar,
   hargaDasarMutasiMasuk,
@@ -158,7 +150,6 @@ import { permissionStore } from "../data/permissionStore";
 import { serviceStore, useServiceStore, parseRequirementItem } from "../data/serviceStore";
 import { useKaryawanPengguna } from "../data/karyawanPenggunaAdapter";
 import { getMessengerTasksForEmployee } from "../data/messengerTaskAdapter";
-import { generateDocumentSvgUrl, downloadDataUrl } from "../utils/documentSvgGenerator";
 import {
   getWibTodayString,
   normalizeOrderCalendarDate,
@@ -175,18 +166,6 @@ export const trackingSteps = [
   { id: 6, title: "Supervisi", icon: FileCheck },
   { id: 7, title: "Pengantaran", icon: Truck },
   { id: 8, title: "Dokumen Telah Diterima", displayTitle: "Pengurusan Selesai", icon: CheckCircle2 },
-];
-
-// Helper to derive document requirements from order snapshot, clientDocuments, or legacy fallback
-function getOrderDocumentRequirements(order?: any): Array<{ key: string; label: string }> {
-  return getCanonicalOrderDocumentRequirements(order).map((r) => ({
-    key: r.key,
-    label: r.label,
-  }));
-}
-const bulanOptions = [
-  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
-  "Juli", "Agustus", "September", "Oktober", "November", "Desember"
 ];
 
 // Helper to render structured address with fallback
@@ -249,9 +228,9 @@ interface OrderTrackingProps {
 export function OrderTracking({
   userRole = 'administrator',
   userName = 'Admin Operasional',
-  userId = 'usr-admin',
+  userId: _userId = 'usr-admin',
 }: OrderTrackingProps) {
-  const { activeOrders, advanceOrder, advanceOrderAsync, verifyOrderAsync, rollbackOrderAsync, archiveOrder, archiveOrderAsync, updateOrder, updateOrderAsync, verifyPayment, verifyPaymentAsync, processRefund, addRekapDocument, addRekapDocumentAsync, approveDocumentsAsync, verifyOrderCostAsync, completeDeliveryDirectAsync } = useOrderStore();
+  const { activeOrders, advanceOrderAsync, verifyOrderAsync, archiveOrderAsync, updateOrderAsync, verifyPaymentAsync, addRekapDocumentAsync, approveDocumentsAsync, verifyOrderCostAsync, completeDeliveryDirectAsync } = useOrderStore();
   const { services } = useServiceStore();
   const { karyawan, isKaryawanLoading, karyawanError, refresh: refreshKaryawanBase } = useKaryawanPengguna();
 
@@ -304,8 +283,6 @@ export function OrderTracking({
         wilayah: k.wilayah,
       }));
   }, [karyawan]);
-
-  const messengers = useMemo(() => activeMessengers.map((m) => m.nama), [activeMessengers]);
 
   // Role & Permission stage action checker
   const canManage = (stageNum: number) => permissionStore.canManageStage(userRole, stageNum);
@@ -792,40 +769,6 @@ export function OrderTracking({
     setIsSubmittingNewDoc(false);
     return result.ok;
   };
-
-  // Samsat progress state
-  const [samsatProgress, setSamsatProgress] = useState({
-    mutasiKeluar: {
-      legalisirHadir: false,
-      legalisirCf: false,
-      cfBantuanHadir: false,
-      cekBlokir: false,
-      lokPembukuan: false,
-      lokTu: false,
-      lokTuNopil: false,
-      loksus: false,
-      cetakSkp: false,
-      cetakFiskal: false,
-      lokArsip: false,
-      cekProgresif: false,
-      matiinNopil: false,
-      daftarMutmasNormal: false,
-      daftarMutmasKilat: false,
-    },
-    mutasiMasuk: {
-      legalisirMutmas: false,
-      byPendaftaran: false,
-      reqGanjilGenap: false,
-      acak: false,
-      lokTu: false,
-      lokPembukuan: false,
-      daftarBpkb: false,
-      penulisanBpkb: false,
-      cetakNotice: false,
-      cetakStnk: false,
-      cetakPlat: false,
-    }
-  });
 
   // Delivery form state
   const [deliveryData, setDeliveryData] = useState({
@@ -1619,84 +1562,6 @@ export function OrderTracking({
       return item;
     }));
     markStage5Dirty(selectedOrder?.orderNo);
-  };
-
-  const handleUploadNewVerificationDoc = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    const orderNo = selectedOrder?.orderNo;
-    e.target.value = "";
-    if (!file || !orderNo) return;
-
-    const actionKey = `m56-upload-doc:${orderNo}`;
-    await actionFeedback.runAction(
-      actionKey,
-      async () => {
-        const processed = await processDocumentUpload(file);
-        const uploaded = await documentRepository.uploadDocument(processed.file, {
-          orderNo,
-          documentType: "Hasil Samsat",
-          metadata: {
-            phase: "AFTER",
-            category: "Dokumen Hasil",
-          },
-        });
-
-        const newDoc: VerificationUploadedDoc = {
-          id: uploaded.id || `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          name: file.name,
-          fileUrl: uploaded.fileUrl,
-          fileType: processed.fileType === "pdf" ? "pdf" : "image",
-          fileSize: formatFileSize(processed.fileSize),
-          uploadedAt: new Date().toISOString(),
-          uploadedBy: userName || "Staff",
-        };
-
-        const currentRekap = selectedOrder.rekapDocuments || [];
-        const updatedRekap = [
-          ...currentRekap,
-          {
-            id: newDoc.id,
-            name: newDoc.name,
-            category: "Dokumen Hasil" as const,
-            phase: "AFTER" as const,
-            fileUrl: newDoc.fileUrl,
-            fileType: newDoc.fileType,
-            fileSize: newDoc.fileSize,
-            uploadedAt: newDoc.uploadedAt,
-            uploadedBy: newDoc.uploadedBy,
-            status: "Tersedia",
-          },
-        ];
-        const updatedUploadedDocs = [...(selectedOrder.uploadedDocs || []), newDoc];
-
-        const ok = await updateOrderAsync(orderNo, {
-          rekapDocuments: updatedRekap,
-          uploadedDocs: updatedUploadedDocs,
-        });
-        if (!ok) {
-          throw new ActionApiError(500, "INTERNAL_SERVER_ERROR", "Gagal menyimpan dokumen ke server.");
-        }
-
-        setUploadedNewDocs((prev) => [...prev, newDoc]);
-        setNewSamsatDocs((prev) => [...prev, file.name]);
-        setIsStage5DocApproved(false);
-        setIsStage6DocApproved(false);
-        setSelectedOrder((prev: any) =>
-          prev && prev.orderNo === orderNo
-            ? { ...prev, rekapDocuments: updatedRekap, uploadedDocs: updatedUploadedDocs }
-            : prev
-        );
-        toast.info("Dokumen baru diunggah. Persetujuan dokumen direset dan harus disetujui ulang.");
-        toast.success(`Dokumen "${file.name}" berhasil diunggah.`);
-      },
-      {
-        entityLabel: "dokumen verifikasi",
-        actionLabel: "mengunggah dokumen baru",
-        onError: (classified) => {
-          toast.error(classified.message);
-        },
-      }
-    );
   };
 
   const handleRemoveUploadedDoc = async (docId: string) => {

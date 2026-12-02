@@ -10,7 +10,6 @@ import { dbOrderRepository } from "../repositories/dbOrderRepository";
 import { dbFinanceRepository } from "../repositories/dbFinanceRepository";
 import { dbPaymentMethodRepository } from "../repositories/dbPaymentMethodRepository";
 import { dbAuditRepository } from "../repositories/dbAuditRepository";
-import { dbUserRepository } from "../repositories/dbUserRepository";
 import { db, runInTransaction } from "../database/db";
 import { ApiError } from "../middleware/errorHandler";
 import { TokenPayload } from "../utils/crypto";
@@ -19,7 +18,6 @@ import {
   ReimbursementRequest,
   MessengerHistoryItem,
   MessengerTaskType,
-  ReimbursementCategory,
 } from "../../../src/domain/messenger/types";
 import { OperationalOrder } from "../../../src/domain/order/types";
 import { normalizeReimbursementPayload } from "../utils/aliasNormalizer";

@@ -30,28 +30,20 @@ import {
   CreditCard,
   Car,
   CheckCircle2,
-  Upload,
   AlertCircle,
   AlertTriangle,
   Copy,
   Check,
   Eye,
-  Trash2,
   RefreshCw,
-  File as FileIcon,
-  Image as ImageIcon,
   Building,
-  FileUp,
   Banknote,
   ArrowRight,
   ArrowLeft,
-  ChevronRight,
   ShieldCheck,
   Clock,
   Plus,
-  Info,
   Calendar,
-  FileCheck,
   HelpCircle,
   Loader2,
   Truck,
@@ -84,8 +76,8 @@ import {
   isServiceComponentEnabledForVehicle,
   resolveOpsenNominalForVehicle,
 } from "../../domain/pricing/pricingResolver";
-import { ResolvedServiceFee, OrderCostBreakdownItem } from "../../domain/pricing/types";
-import { SERVICE_STANDARD_BASELINES, getStandardJasa } from "./BiayaLayanan";
+import { OrderCostBreakdownItem } from "../../domain/pricing/types";
+import { getStandardJasa } from "./BiayaLayanan";
 import { DEFAULT_R4_ANNUAL_TEMPLATE, DEFAULT_R2_ANNUAL_TEMPLATE } from "../../domain/estimation/defaultTemplates";
 import { estimationStore, useEstimationStore } from "../data/estimationStore";
 import { CalculationExplanationModal } from "./estimation/CalculationExplanationModal";
@@ -622,12 +614,6 @@ export function BuatOrder({
         ? selectedServiceItem.estimation_template_r2_id || null
         : selectedServiceItem.estimation_template_r4_id || null
       : null;
-
-  const extendedTemplateId =
-    dbAssignedTemplateId && !isR4Annual && !isR2Annual
-      ? dbAssignedTemplateId
-      : resolveEstimationTemplateId(formData.layanan, formData.jenisKendaraan);
-  const isExtendedEstimation = !isR4Annual && !isR2Annual && !!extendedTemplateId;
 
   const activeGeneralVehicleType: "Mobil" | "Motor" =
     formData.jenisKendaraan === "Motor" ? "Motor" : "Mobil";
@@ -2417,8 +2403,6 @@ export function BuatOrder({
       setIsSubmitting(false);
     }
   };
-
-  const samsatList = pricingStore.getSamsatList();
 
   const renderOperationalExtrasCards = () => (
     <>
@@ -5346,8 +5330,6 @@ export function BuatOrder({
           });
         })()}
         pkbDasar={pkbBasis.pkbDasar}
-        tanggalJatuhTempo={formData.pkbBerlakuSd || ""}
-        tanggalEstimasi={getWibTodayString()}
       />
     </div>
   );

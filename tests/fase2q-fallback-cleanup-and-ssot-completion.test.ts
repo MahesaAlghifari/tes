@@ -318,7 +318,6 @@ test("PHASE 2Q FINAL BUSINESS FALLBACK CLEANUP & SSOT COMPLETION SUITE (Isolated
   await t.test("3. Consumers enforce pending gate without legacy fallback, and Courier preset is documented separately from SLA", () => {
     const dialogs = [
       "src/app/components/InvoiceA5Dialog.tsx",
-      "src/app/components/InvoiceDialog.tsx",
       "src/app/components/KwitansiA5Dialog.tsx",
       "src/app/components/VoucherRefundDialog.tsx",
       "src/app/components/FinanceContent.tsx",

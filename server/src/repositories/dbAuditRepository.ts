@@ -3,7 +3,7 @@
  * Admin SUN89 — Biro Jasa Management System
  */
 
-import { db, runInTransaction } from "../database/db";
+import { db } from "../database/db";
 import { serializeUtcTimestamp } from "../utils/timestampSerializer";
 
 export interface AuditLogRecord {

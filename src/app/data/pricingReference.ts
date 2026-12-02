@@ -9,14 +9,6 @@
 import { pricingStore, resolveSamsatId } from "./pricingStore";
 import { systemSettingsStore } from "./systemSettingsStore";
 
-export interface MutasiTariffItem {
-  key: string;
-  name: string;
-  category: "Mutasi Keluar" | "Mutasi Masuk";
-  basePrice: number;
-  description?: string;
-}
-
 // Structural key shapes (zero dummy fallback prices)
 const MUTASI_KELUAR_KEYS: Record<string, number> = {
   mutasiKeluarLegalisir: 0,
@@ -135,9 +127,6 @@ export const HARGA_DASAR_MUTASI_MASUK: Record<string, number> = new Proxy(
 // Aliases for drop-in backward compatibility
 export const hargaDasarMutasiKeluar = HARGA_DASAR_MUTASI_KELUAR;
 export const hargaDasarMutasiMasuk = HARGA_DASAR_MUTASI_MASUK;
-
-export type MutasiKeluarKey = keyof typeof MUTASI_KELUAR_KEYS;
-export type MutasiMasukKey = keyof typeof MUTASI_MASUK_KEYS;
 
 /**
  * Format a mutasi key into a human-readable title

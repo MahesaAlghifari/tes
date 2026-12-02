@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from "react";
+import { useRef, useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { Printer, MessageCircle, FileCheck, CheckCircle2, FileText } from "lucide-react";
@@ -94,7 +94,6 @@ export function KwitansiA5Dialog({ open, onOpenChange, data }: KwitansiA5DialogP
   if (!data) return null;
 
   const customer = data["Nama Customer"] || data.customer || "Pelanggan";
-  const namaPemilik = data["Nama Pemilik (STNK/BPKB)"] || data["Nama"] || data.namaPemilik || customer;
   const nopol = data["Plat No"] || data.nopol || "-";
   const layanan = data["Jenis Pengurusan"] || data.layanan || data.jenisLayanan || "Pengurusan Dokumen Samsat";
   const rawTanggal = data.tanggalBayar || data.tanggal || data.createdAt || new Date().toISOString();

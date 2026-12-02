@@ -38,12 +38,6 @@ export interface UserPermission {
   canApprove?: boolean;
 }
 
-export interface UserAccess {
-  userId: number | string;
-  role: UserRole;
-  permissions: UserPermission[];
-}
-
 export interface AuthUserSession {
   role: 'administrator' | 'finance' | 'admin' | 'messenger';
   name: string;

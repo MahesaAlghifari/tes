@@ -72,7 +72,6 @@ class NotificationSettingsStore {
   private smtpStatus: SmtpConfigStatus = { ...DEFAULT_SMTP };
   private logs: NotificationLogItem[] = [];
   private listeners: Set<() => void> = new Set();
-  private isInitialized = false;
   private isLoading = false;
   private isSaving = false;
   private isTesting = false;
@@ -185,7 +184,6 @@ class NotificationSettingsStore {
       this.isDataStale = true;
     } finally {
       this.isLoading = false;
-      this.isInitialized = true;
       this.notify();
     }
   }

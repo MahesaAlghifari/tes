@@ -8,7 +8,7 @@ import { dbSamsatTariffRepository, normalizeSamsatVehicleType, SamsatVehicleType
 import { dbAuditRepository } from "../repositories/dbAuditRepository";
 import { dbWilayahRepository } from "../repositories/dbWilayahRepository";
 import { SamsatCostItem, ResolvedTariff } from "../../../src/domain/pricing/types";
-import { resolveTariff, getComponentJurisdiction } from "../utils/pricingResolver";
+import { resolveTariff } from "../utils/pricingResolver";
 import { isEligibleActiveSamsatComponent } from "../../../src/domain/pricing/hargaDasarHelpers";
 import { resolveCanonicalActorEmployeeId } from "../utils/actorResolver";
 import { ApiError } from "../middleware/errorHandler";

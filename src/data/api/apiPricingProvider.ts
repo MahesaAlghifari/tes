@@ -34,7 +34,6 @@ export class ApiPricingProvider implements IPricingDataProvider {
   private lastError: Error | null = null;
   private lastFetchedAuthKey: string | null = null;
   private activeFetchPromise: Promise<void> | null = null;
-  private permissionUnsubscribe: (() => void) | null = null;
   private servicePricingMutationSeq = 0;
   private lastBatchMutationSeq = 0;
   private pendingServiceMutations: Set<string> = new Set();
@@ -53,7 +52,7 @@ export class ApiPricingProvider implements IPricingDataProvider {
 
   constructor(baseUrl = APP_CONFIG.apiBaseUrl) {
     this.baseUrl = baseUrl.replace(/\/$/, "");
-    this.permissionUnsubscribe = permissionStore.subscribe(() => {
+    permissionStore.subscribe(() => {
       const authStatus = permissionStore.getSessionAuthStatus();
       if (authStatus === "unauthenticated" || authStatus === "forbidden") {
         this.samsatItems = [];

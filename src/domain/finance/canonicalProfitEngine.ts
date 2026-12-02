@@ -49,21 +49,6 @@ function toCleanInt(val: unknown): number {
   return Math.round(n);
 }
 
-export function isCanonicalExplicitZero(input: {
-  biayaSamsat?: unknown;
-  isExplicitZero?: unknown;
-  isZeroCostPromotion?: unknown;
-  costClassification?: unknown;
-}): boolean {
-  const samsat = toCleanInt(input.biayaSamsat);
-  const cls = String(input.costClassification || "").trim().toUpperCase();
-  return Boolean(
-    input.isExplicitZero ||
-      input.isZeroCostPromotion ||
-      (samsat === 0 && (cls === "EXPLICIT_ZERO" || cls === "DEFINITIVE"))
-  );
-}
-
 export function isCanonicalCostHoldPending(input: {
   isAnomaly?: boolean;
   isExplicitZero?: boolean;

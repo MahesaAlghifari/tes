@@ -4,7 +4,6 @@ import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Textarea } from "../ui/textarea";
 import {
   Dialog,
   DialogContent,
@@ -13,33 +12,24 @@ import {
   DialogDescription,
   DialogFooter,
 } from "../ui/dialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import {
   Clock,
   CheckCircle2,
-  AlertTriangle,
   AlertCircle,
   Plus,
   Play,
   Check,
   Layers,
   MapPin,
-  Send,
-  Info,
-  Calendar,
   DollarSign,
   Edit2,
-  FileCheck2,
-  FileText,
   Trash2,
   ArrowLeft,
-  X,
   Phone,
   ExternalLink,
   Building2,
-  Car,
   ChevronRight,
-  Zap,
   Save,
   Share2,
   RefreshCw,
@@ -49,7 +39,6 @@ import {
   MessengerComponentProgress,
   getMessengerTasksForEmployee,
   UserContext,
-  AvailableSamsatComponent,
   addSamsatComponentToOrderAsync,
   deleteSamsatComponentFromOrderAsync,
   updateMessengerComponentAsync,
@@ -58,8 +47,6 @@ import {
   isOrderSamsatLocked,
   completeSamsatProcess,
   releaseSamsatTaskAction,
-  startSamsatJourney,
-  arriveAtSamsat,
   updateSamsatSubprogressAction,
   SAMSAT_WAITING_REASONS,
   getMasterSamsatComponents,
@@ -222,27 +209,6 @@ export function MessengerSamsatView({
 
   // Customer List (search bar removed per requirement #2)
   const filteredSamsatTasks = samsatTasks;
-
-  // Dokumen Fisik yang Perlu Diambil / Dibawa untuk Proses Samsat (Requirement #1)
-  const physicalDocsList = useMemo(() => {
-    if (!currentSelectedTask) return [];
-    const clientDocs = currentSelectedTask.rawOrder?.clientDocuments;
-    if (clientDocs && Object.keys(clientDocs).length > 0) {
-      return Object.entries(clientDocs).map(([key, doc]) => ({
-        key,
-        name: doc.name || (key.toUpperCase() === "STNK" ? "STNK Asli" : key.toUpperCase() === "BPKB" ? "BPKB Asli" : key.toUpperCase() === "KTP" ? "KTP Pemilik Asli" : key.toUpperCase() === "SKKP" ? "SKKP (Surat Ketetapan Pajak)" : key),
-        status: doc.status || "Sudah Tersedia",
-        isMandatory: doc.isOptional !== true,
-      }));
-    }
-    // Fallback standard physical documents needed for Samsat
-    return [
-      { key: "stnk", name: "STNK Asli", status: "Sudah Tersedia", isMandatory: true },
-      { key: "bpkb", name: "BPKB Asli", status: "Sudah Tersedia", isMandatory: true },
-      { key: "ktp", name: "KTP Pemilik Asli", status: "Sudah Tersedia", isMandatory: true },
-      { key: "skkp", name: "SKKP (Surat Ketetapan Pajak)", status: "Sudah Tersedia", isMandatory: false },
-    ];
-  }, [currentSelectedTask]);
 
   const comps: MessengerComponentProgress[] = useMemo(() => {
     if (!currentSelectedTask) return [];
@@ -608,16 +574,6 @@ export function MessengerSamsatView({
     }
   };
 
-  // Journey handlers
-  const handleStartJourney = async (orderNo: string) => {
-    const res = await startSamsatJourney(orderNo, currentUser);
-    if (res.success) {
-      toast.success(`Perjalanan ke Samsat dimulai untuk order ${orderNo}!`);
-    } else {
-      toast.error(res.error || "Gagal memulai perjalanan ke Samsat");
-    }
-  };
-
   // Start Samsat Process (Scope 1)
   const handleStartSamsatProcess = async (orderNo: string) => {
     if (startingSamsatOrderNo === orderNo) return;
@@ -631,15 +587,6 @@ export function MessengerSamsatView({
       }
     } finally {
       setStartingSamsatOrderNo(null);
-    }
-  };
-
-  const handleArriveAtSamsat = async (orderNo: string) => {
-    const res = await arriveAtSamsat(orderNo, currentUser);
-    if (res.success) {
-      toast.success(`Tiba di Samsat! Order ${orderNo} siap diproses di loket.`);
-    } else {
-      toast.error(res.error || "Gagal memperbarui status tiba di Samsat");
     }
   };
 

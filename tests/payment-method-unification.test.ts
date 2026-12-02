@@ -503,7 +503,6 @@ test("Metode Pembayaran Unification — Backend SSOT, Guards, IDs & Payment Veri
         "src/app/components/BuatOrder.tsx",
         "src/app/components/finance/TieredPaymentMethodSelect.tsx",
         "src/app/components/FinanceContent.tsx",
-        "src/app/components/FinancePaymentMethodSummary.tsx",
       ];
       for (const rel of checkedFiles) {
         const content = fs.readFileSync(path.join(repoRoot, rel), "utf8");

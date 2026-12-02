@@ -8,11 +8,8 @@ import {
   CheckCheck,
   Check,
   ArrowRight,
-  Phone,
   MessageCircle,
-  ExternalLink,
   Clock,
-  AlertCircle,
 } from "lucide-react";
 import { cn } from "./ui/utils";
 import { NotificationItem } from "../data/notificationAdapter";

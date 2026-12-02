@@ -74,7 +74,7 @@ export function WilayahSamsatManager() {
 
   // Dialog State for Linking / Adding Samsat to Specific Wilayah
   const [isLinkWilayahOpen, setIsLinkWilayahOpen] = useState(false);
-  const [targetWilayah, setTargetWilayah] = useState<any | null>(null);
+  const [targetWilayah] = useState<any | null>(null);
   const [linkMode, setLinkMode] = useState<"create" | "existing">("create");
   const [linkExistingSamsatId, setLinkExistingSamsatId] = useState<string>("");
 
@@ -345,24 +345,6 @@ export function WilayahSamsatManager() {
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  // Handlers for Linking / Adding Samsat to Specific Wilayah
-  const handleOpenLinkWilayah = (wilayah: any) => {
-    setTargetWilayah(wilayah);
-    setLinkMode("create");
-    setLinkExistingSamsatId(samsats[0]?.id || "");
-    const cleanWilayahName = wilayah.nama.replace(/^(kabupaten|kota\s+administrasi|kota)\s+/i, "");
-    const normalizedName = normalizeSamsatOfficeName(wilayah.nama, wilayah.jenis, wilayah.nama);
-    setSamsatForm({
-      nama: normalizedName,
-      alamat: `Jl. Pelayanan ${cleanWilayahName}`,
-      maps_url: "",
-      wilayah: cleanWilayahName,
-      kode_provinsi: wilayah.kode_provinsi,
-      kode_kabupaten_kota: wilayah.kode,
-    });
-    setIsLinkWilayahOpen(true);
   };
 
   const handleSaveLinkWilayah = async () => {

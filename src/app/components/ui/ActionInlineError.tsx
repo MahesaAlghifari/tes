@@ -1,4 +1,3 @@
-import React from "react";
 import { AlertCircle, RefreshCw, ShieldAlert, WifiOff, Clock, X } from "lucide-react";
 import { ClassifiedActionError, classifyActionError } from "../../utils/actionErrorClassifier";
 import { cn } from "./utils";

@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams, useNavigate, useLocation } from "react-router";
 import { Card } from "./ui/card";
-import { EnhancedTableWithDialogs, Column } from "./EnhancedTableWithDialogs";
+import { EnhancedTableWithDialogs } from "./EnhancedTableWithDialogs";
 import { FinanceAddPage } from "./FinanceAddPage";
 import { FinanceDetailPage } from "./FinanceDetailPage";
 import { DetailOrderPrintDialog } from "./DetailOrderPrintDialog";
@@ -14,18 +14,11 @@ import {
 import { ActionInlineError } from "./ui/ActionInlineError";
 import { ClassifiedActionError, classifyActionError } from "../utils/actionErrorClassifier";
 import { toast } from "sonner";
-import { AlertTriangle, Loader2, ChevronDown, Check, RefreshCw } from "lucide-react";
-import { formatRupiah } from "../utils/financeFormatters";
+import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { computeDataPenjualanTotals } from "../../domain/finance/dataPenjualanTotals";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { cn } from "./ui/utils";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-} from "./ui/dropdown-menu";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -39,7 +32,7 @@ import {
   buildTableColumnsFromContract,
   buildFieldsFromContract,
 } from "../data/penjualanContractData";
-import { useFinanceStore, financeStore, PenjualanContractCategory } from "../data/financeStore";
+import { useFinanceStore, financeStore } from "../data/financeStore";
 import type { CanonicalSalesCategory } from "../../domain/finance/types";
 import { orderStore, useOrderStore } from "../data/orderStore";
 import { permissionStore, usePermissionStore } from "../data/permissionStore";
@@ -146,7 +139,6 @@ export function DataPenjualan() {
   const [viewingItem, setViewingItem] = useState<{
     item: any;
     subTabTitle: string;
-    columns?: Column[];
   } | null>(null);
 
   // Central Single Source of Truth
@@ -499,7 +491,6 @@ export function DataPenjualan() {
         <FinanceDetailPage
           subTabTitle={viewingItem.subTabTitle}
           item={viewingItem.item}
-          columns={viewingItem.columns}
           onBack={handleBackFromDetail}
           onEdit={() => {
             const itemToEdit = viewingItem.item;
@@ -599,7 +590,7 @@ export function DataPenjualan() {
             printButtonTitle="Cetak Detail Order"
             bypassInternalDeleteDialog={true}
             bypassInternalEditDialog={true}
-            onView={(item) => setViewingItem({ item, subTabTitle: `Data Penjualan - ${currentMeta.title}`, columns: canonicalColumns })}
+            onView={(item) => setViewingItem({ item, subTabTitle: `Data Penjualan - ${currentMeta.title}` })}
             onPrint={(item) => setPrintingItem(item)}
             onAdd={() => setIsAdding(true)}
             onEdit={(item) => setEditingItem({ item, category: activeTab, title: currentMeta.title })}

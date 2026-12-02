@@ -22,17 +22,15 @@ class PaymentMethodStore {
   private methods: PaymentMethod[] = [];
   private activeMethodsCache: PaymentMethod[] = [];
   private listeners: Set<() => void> = new Set();
-  private isInitialized = false;
   private isLoadingState = false;
   private lastError: string | null = null;
   private isDataStale = false;
   private hasSuccessfullyLoaded = false;
   private lastFetchedAuthKey: string | null = null;
   private activeFetchPromise: Promise<void> | null = null;
-  private permissionUnsubscribe: (() => void) | null = null;
 
   constructor() {
-    this.permissionUnsubscribe = permissionStore.subscribe(() => {
+    permissionStore.subscribe(() => {
       this.handlePermissionStateChange();
     });
     if (typeof window !== "undefined" && this.canFetchFromApi()) {
@@ -70,7 +68,6 @@ class PaymentMethodStore {
     const authStatus = permissionStore.getSessionAuthStatus();
     if (authStatus === "unauthenticated" || authStatus === "forbidden") {
       this.methods = [];
-      this.isInitialized = false;
       this.hasSuccessfullyLoaded = false;
       this.isLoadingState = false;
       this.isDataStale = false;
@@ -118,7 +115,6 @@ class PaymentMethodStore {
         if (!this.canFetchFromApi()) return;
         if (payload.success && Array.isArray(payload.data)) {
           this.methods = payload.data;
-          this.isInitialized = true;
           this.hasSuccessfullyLoaded = true;
           this.lastFetchedAuthKey = capturedKey;
           this.lastError = null;

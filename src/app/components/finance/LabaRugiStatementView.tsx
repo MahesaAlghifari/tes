@@ -37,7 +37,6 @@ import {
   RotateCcw,
   Loader2,
   AlertTriangle,
-  AlertCircle,
   Calendar,
 } from "lucide-react";
 import {
@@ -90,7 +89,6 @@ export function LabaRugiStatementView() {
     kasKantorList,
     kasMessengerList,
     invoices,
-    belumBayarList,
   } = useFinanceStore();
 
   // 1. PERIOD FILTER STATES (Anchored in Asia/Jakarta WIB)

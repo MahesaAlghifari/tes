@@ -1,9 +1,8 @@
 import { useState, useMemo } from "react";
-import { motion } from "motion/react";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { Badge, getStatusBadgeClass } from "./ui/badge";
+import { Badge } from "./ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 import { TablePagination } from "./ui/TablePagination";
@@ -38,8 +37,6 @@ import {
   Download,
   Image as ImageIcon,
   MapPin,
-  Clock,
-  ExternalLink
 } from "lucide-react";
 import { toast } from "sonner";
 import { OrderHistoryDocumentDialog } from "./OrderHistoryDocumentDialog";
@@ -208,8 +205,6 @@ export function OrderHistory() {
     const startIndex = (currentPage - 1) * itemsPerPage;
     return filteredOrders.slice(startIndex, startIndex + itemsPerPage);
   }, [filteredOrders, currentPage, itemsPerPage]);
-
-  const getStatusColor = (status: string) => getStatusBadgeClass(status);
 
   return (
     <div className="flex-1 flex flex-col min-h-full space-y-4 md:space-y-6 p-4 md:p-6 w-full min-w-0 text-left">

@@ -131,10 +131,8 @@ describe('ADMIN FRONTEND AUDIT & TABLE STANDARDIZATION Suite', () => {
 
   it('standardizes shared Button and Form Controls across Admin modules without conflicting size/height classes', () => {
     const checkbox = read('src/app/components/ui/checkbox.tsx');
-    const radio = read('src/app/components/ui/radio-group.tsx');
     const sw = read('src/app/components/ui/switch.tsx');
     assert.ok(checkbox.includes('border-input'), 'Checkbox should use border-input token');
-    assert.ok(radio.includes('border-input'), 'RadioGroupItem should use border-input token');
     assert.ok(sw.includes('cursor-pointer'), 'Switch should apply cursor-pointer');
 
     const finance = read('src/app/components/FinanceContent.tsx');

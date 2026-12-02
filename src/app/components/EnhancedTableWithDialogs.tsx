@@ -20,7 +20,6 @@ import {
   ArrowDown,
   ChevronUp,
   ChevronDown,
-  Calendar,
   SlidersHorizontal,
   Download,
   FileText,
@@ -29,7 +28,6 @@ import {
   Check,
   Car,
   CreditCard,
-  User,
   Phone,
   AlertTriangle,
   Save
@@ -59,7 +57,6 @@ import { TablePagination } from "./ui/TablePagination";
 import { DataTableShell, DataTableEmptyRow } from "./ui/data-table";
 import { resolveCanonicalInvoiceProfitAndHold } from "../../domain/finance/canonicalProfitEngine";
 import { cn } from "./ui/utils";
-import { motion, AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import { 
   formatDateDDMMYYYY, 
@@ -2004,7 +2001,6 @@ export function EnhancedTableWithDialogs({
 
                 const berkasKeys = ["polisi", "plat", "nopol", "customer", "pemilik", "kendaraan", "samsat", "telp", "hp", "r4", "r2", "order"];
                 const keuanganKeys = ["uang", "bayar", "biaya", "tagihan", "profit", "saldo", "masuk", "keluar", "nominal", "rekening", "bank", "invoice", "cashback"];
-                const operasionalKeys = ["layanan", "pengurusan", "status", "bpkb", "ttb", "tanda terima", "keterangan"];
 
                 const berkasFields = editFields.filter((f) => {
                   const k = f.key.toLowerCase();

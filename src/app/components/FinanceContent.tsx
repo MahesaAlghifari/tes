@@ -5,16 +5,6 @@ import { useParams, useNavigate, Navigate } from "react-router";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
-import { 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  ResponsiveContainer, 
-  Legend 
-} from "recharts";
 import { DataPenjualan } from "./DataPenjualan";
 import { EnhancedTableWithDialogs, Column } from "./EnhancedTableWithDialogs";
 import { FinanceSummary } from "./finance/FinanceSummary";
@@ -27,40 +17,23 @@ import { CashLedgerDetailPage } from "./finance/CashLedgerDetailPage";
 import { toast } from "sonner";
 import { DATA_PENJUALAN_CATEGORIES } from "../config/routeConfig";
 import { 
-  TrendingUp, 
-  TrendingDown, 
-  Download, 
   Wallet, 
   ArrowUpRight, 
   ArrowDownRight, 
   Receipt,
-  FileCheck,
   AlertCircle,
   AlertTriangle,
   Clock,
-  MessageSquare,
   CheckCircle,
   CheckCircle2,
   ShieldCheck,
-  Phone,
   Loader2,
-  User,
-  CreditCard,
-  FileText,
-  Plus,
   Pencil,
   Lock,
   Printer,
   MessageCircle,
   Undo2,
   History,
-  Building2,
-  Users,
-  ChevronDown,
-  ChevronUp,
-  Layers,
-  Calendar,
-  BarChart3,
   RefreshCw,
 } from "lucide-react";
 import { InvoiceA5Dialog } from "./InvoiceA5Dialog";
@@ -107,16 +80,13 @@ import { Upload, ImageIcon, FileIcon, Trash2, Eye, ExternalLink } from "lucide-r
 import {
   cleanPaymentDisplayToken,
   extractCanonicalBankDisplayName,
-  formatPaymentChannelText,
   formatPaymentMethodDisplayLabel,
   formatPaymentMethodDropdownLabel,
   getPaymentMethodFilterCategory,
   isCashPaymentMethodRow,
   isCashPaymentString,
 } from "../../domain/finance/paymentMethodCanonical";
-import { pricingStore } from "../data/pricingStore";
 import { orderRepository } from "../../data/repositories/orderRepository";
-import { derivePaymentStatus, calculateInvoiceProfitMetrics } from "../../domain/finance/types";
 import { payoutIntentManager } from "../../domain/finance/payoutIntentManager";
 import { DocumentPreviewModal } from "./DocumentPreviewModal";
 import { Badge, FinanceStatusBadge } from "./ui/badge";
@@ -197,7 +167,6 @@ export function FinanceContent({ tab }: FinanceContentProps) {
 
 function FinanceLegacyTabsContent({ tab }: FinanceContentProps) {
   const navigate = useNavigate();
-  const [filterPeriod, setFilterPeriod] = useState("monthly");
   const { canManageModule } = usePermissionStore();
   const sessionRole = permissionStore.getSessionRole() || "";
   const canVerifyInitialPayment =
@@ -208,10 +177,6 @@ function FinanceLegacyTabsContent({ tab }: FinanceContentProps) {
   const [isAdding, setIsAdding] = useState(false);
   const [isAddKasMessengerOpen, setIsAddKasMessengerOpen] = useState(false);
   const [isAddKasKantorOpen, setIsAddKasKantorOpen] = useState(false);
-  const [isAnomalyDrawerOpen, setIsAnomalyDrawerOpen] = useState(false);
-  const [lrCustomStartDate, setLrCustomStartDate] = useState("");
-  const [lrCustomEndDate, setLrCustomEndDate] = useState("");
-  const [isMessengerBreakdownOpen, setIsMessengerBreakdownOpen] = useState(false);
 
   // Authoritative employee records for messenger & responsible selectors
   const { karyawan, isKaryawanLoading: isEmployeeLoading, karyawanError: employeeError, refresh: refreshKaryawan } = useKaryawanPengguna();
@@ -252,7 +217,6 @@ function FinanceLegacyTabsContent({ tab }: FinanceContentProps) {
   const [viewingItem, setViewingItem] = useState<{
     item: any;
     subTabTitle: string;
-    columns?: { key: string; label: string }[];
     autoOpenVerifyInitialPayment?: boolean;
   } | null>(null);
 
@@ -263,10 +227,7 @@ function FinanceLegacyTabsContent({ tab }: FinanceContentProps) {
   // Confirmation state for Tagihan: Pelunasan & Selesai (Requirement: Audit Tombol Lunas)
   const [lunasTargetItem, setLunasTargetItem] = useState<InvoiceBillingRecord | null>(null);
   const [isSubmittingLunas, setIsSubmittingLunas] = useState(false);
-  const [selesaiTargetItem, setSelesaiTargetItem] = useState<InvoiceBillingRecord | null>(null);
   const [isSubmittingSelesai, setIsSubmittingSelesai] = useState(false);
-  const [selectedTagihanOrderNo, setSelectedTagihanOrderNo] = useState("");
-  const [tagihanJatuhTempo, setTagihanJatuhTempo] = useState("");
   const [cashbackTargetItem, setCashbackTargetItem] = useState<any | null>(null);
   const [isSubmittingCashback, setIsSubmittingCashback] = useState(false);
   const {
@@ -338,7 +299,6 @@ function FinanceLegacyTabsContent({ tab }: FinanceContentProps) {
   const cashbackUploadRef = useRef(false);
   const cashbackEditRef = useRef(false);
   const voidCashbackRef = useRef(false);
-  const voidPaymentRef = useRef(false);
   const selesaiDismissRef = useRef(false);
 
   const handleLunasAmountChange = (nextAmount: number) => {
@@ -450,14 +410,7 @@ function FinanceLegacyTabsContent({ tab }: FinanceContentProps) {
     }
   };
 
-  // Profit Payment Method & Date Filters (Requirement 2)
-  const [profitPaymentFilter, setProfitPaymentFilter] = useState("ALL");
-  const [profitStartDate, setProfitStartDate] = useState("");
-  const [profitEndDate, setProfitEndDate] = useState("");
-  const [profitPengurusanFilter, setProfitPengurusanFilter] = useState("ALL");
-
   const [cashbackPenerima, setCashbackPenerima] = useState("");
-  const [belumBayarFilter, setBelumBayarFilter] = useState<"ALL" | "BELUM" | "KURANG">("ALL");
 
   // Kas Messenger & Reimbursement Review/Payout States
   const [kasMessengerView, setKasMessengerView] = useState<"buku-kas" | "reimbursement">("buku-kas");
@@ -1148,36 +1101,24 @@ function FinanceLegacyTabsContent({ tab }: FinanceContentProps) {
 
   // Datasets from central Single Source of Truth
   const {
-    tagihanList: tagihanData,
     kasKantorList: kasKantorData,
     kasMessengerList: kasMessengerData,
     pengeluaranList: pengeluaranData,
-    profitList: profitData,
     belumBayarList: belumBayarData,
     profitPendingList: profitPendingData,
     cashbackPendingList: cashbackPendingData,
     refundPendingList: refundPendingData = [],
     cashbackHistoryList: cashbackHistoryData = [],
-    labaRugiData,
-    getCanonicalLabaRugi,
-    getCashFlowReconciliation,
     recordPayment,
-    resolveInvoice,
-    processRefund,
     processCashbackPayment,
-    voidInvoicePayment,
     voidCashbackPayout,
     getVoidAuditHistory,
     completeCashback,
     deleteCashbackHistory,
-    addInvoice,
     updateInvoice,
-    deleteInvoice,
-    addKasKantor,
     addKasKantorAsync,
     updateKasKantor,
     deleteKasKantor,
-    addKasMessenger,
     addKasMessengerAsync,
     updateKasMessenger,
     deleteKasMessenger,
@@ -1233,15 +1174,7 @@ function FinanceLegacyTabsContent({ tab }: FinanceContentProps) {
   const [printKwitansiData, setPrintKwitansiData] = useState<any | null>(null);
   const [printVoucherData, setPrintVoucherData] = useState<any | null>(null);
 
-  // Tahap 2: Void Payment & Cashback State (SPV / Admin Only)
-  const [voidTargetPayment, setVoidTargetPayment] = useState<{
-    invoiceId: number;
-    paymentId: number;
-    nominal: number;
-    invoiceNo: string;
-    orderNo?: string;
-  } | null>(null);
-
+  // Tahap 2: Void Cashback State (SPV / Admin Only)
   const [voidTargetCashback, setVoidTargetCashback] = useState<{
     invoiceId: number;
     nominal: number;
@@ -1257,153 +1190,6 @@ function FinanceLegacyTabsContent({ tab }: FinanceContentProps) {
   const [voidHistoryData, setVoidHistoryData] = useState<{ payments: any[]; cashbacks: any[] }>({ payments: [], cashbacks: [] });
   const [isLoadingVoidHistory, setIsLoadingVoidHistory] = useState<boolean>(false);
   const [voidHistoryTab, setVoidHistoryTab] = useState<"payments" | "cashbacks">("payments");
-
-  // Send Invoice / Tagihan directly to WhatsApp (Tahap 1)
-  const handleSendWhatsAppTagihan = (item: any) => {
-    if (!billingProfile.isCompanyApproved || !billingProfile.isBankApproved) {
-      toast.error("Profil perusahaan atau rekening utama Invoice Belum Dikonfigurasi / menunggu persetujuan SSOT di Settings.");
-      return;
-    }
-    const phone = item.nomorHP || item.noHp || item["No HP / WhatsApp"] || item.phone || "";
-    const customer = item["Nama Customer"] || item.customer || "Pelanggan";
-    const orderNo = item.orderNo || item["Nomor Order"] || item["No Order"] || (typeof item.id === "string" && item.id.startsWith("ord:") ? item.id.slice(4) : (item["No Invoice"] || `ORD-${item.id || "001"}`));
-    const nopol = item["Plat No"] || item.nopol || "-";
-    const layanan = item["Jenis Pengurusan"] || item.layanan || item.jenisLayanan || "Pengurusan Dokumen Kendaraan";
-    const sisa = Number(item["Sisa Tagihan"] ?? item.Kekurangan ?? item.sisaTagihan ?? item.sisa ?? item.kurang ?? item.kekurangan ?? 0);
-
-    if (!phone || !phone.trim() || phone === "-") {
-      toast.warning(`Nomor WhatsApp tidak ditemukan pada data transaksi ${orderNo}.`);
-      return;
-    }
-    let cleanPhone = phone.replace(/[^0-9]/g, "");
-    if (cleanPhone.startsWith("0")) {
-      cleanPhone = "62" + cleanPhone.slice(1);
-    } else if (cleanPhone.startsWith("8")) {
-      cleanPhone = "62" + cleanPhone;
-    }
-    const isPartial = Boolean(
-      item.isDraftEstimate ||
-      item.is_draft_estimate ||
-      item.costVerificationStatus === "PENDING_VERIFICATION" ||
-      item.cost_verification_status === "PENDING_VERIFICATION" ||
-      (item.order && (item.order.costCompletenessStatus === "PARTIAL_ESTIMATE" || !item.order.isCostVerified))
-    );
-    const messageText = isPartial
-      ? `Halo ${customer},
-
-Kami dari ${billingProfile.companyName} menginformasikan estimasi biaya sementara untuk pengurusan ${layanan} (No. Polisi: ${String(nopol).toUpperCase()}, Order: ${orderNo}) sebesar ${formatRupiah(item.totalTagihan || item.totalBiaya || sisa)}.
-
-*Perhatian:*
-Nominal di atas merupakan ESTIMASI SEMENTARA dan bukan tagihan final. Biaya final Samsat akan kami konfirmasikan kembali setelah verifikasi resmi berkas di Samsat.
-
-Rekening Resmi Pembayaran:
-${billingProfile.bankName}: ${billingProfile.accountNumber}
-a/n ${billingProfile.accountHolder} (${billingProfile.companyName})
-
-Terima kasih atas kepercayaan Anda.`
-      : `Halo ${customer},
-
-kami dari ${billingProfile.companyName} menginformasikan tagihan pengurusan ${layanan} (No. Polisi: ${String(nopol).toUpperCase()}, Order: ${orderNo}) memiliki sisa tagihan sebesar ${formatRupiah(sisa)}.
-
-Rekening Resmi Pembayaran:
-${billingProfile.bankName}: ${billingProfile.accountNumber}
-a/n ${billingProfile.accountHolder} (${billingProfile.companyName})
-
-Mohon konfirmasi jadwal pelunasan.
-Terima kasih.`;
-    const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(messageText)}`;
-    window.open(waUrl, "_blank");
-    toast.success(`Membuka WhatsApp untuk mengirim tagihan ke ${customer} (${phone})`);
-  };
-
-  // Kirim WhatsApp untuk Konfirmasi / Bukti Pencairan Cashback
-  const handleSendWhatsAppCashback = (item: any) => {
-    if (!billingProfile.isCompanyApproved) {
-      toast.error("Profil perusahaan Belum Dikonfigurasi / menunggu persetujuan SSOT di Settings.");
-      return;
-    }
-    const phone = item.phone || item.nomorHp || item.nomorHP || item.noHp || item["No HP / WhatsApp"] || "";
-    const customer = item.customer || item["Nama Customer"] || "Pelanggan";
-    const orderNo = item.orderNo || item.invoice || `ORD-${item.id}`;
-    const nopol = item.nopol || "-";
-    const nominal = Number(item.nominalKelebihan || item.jumlahCashback || item.overpayment || 0);
-    const isPaid =
-      item.status === "Dibayar" ||
-      item.cashbackStatus === "REALIZED" ||
-      item.refundStatus === "PROCESSED";
-
-    if (!phone || !phone.trim() || phone === "-") {
-      toast.warning(`Nomor WhatsApp tidak ditemukan pada data transaksi ${orderNo}.`);
-      return;
-    }
-    let cleanPhone = phone.replace(/[^0-9]/g, "");
-    if (cleanPhone.startsWith("0")) {
-      cleanPhone = "62" + cleanPhone.slice(1);
-    } else if (cleanPhone.startsWith("8")) {
-      cleanPhone = "62" + cleanPhone;
-    }
-    const messageText = isPaid
-      ? `Halo ${customer},
-
-Kami dari ${billingProfile.companyName} menginformasikan bahwa pengembalian dana/cashback sebesar ${formatRupiah(nominal)} untuk transaksi pengurusan ${orderNo} (${nopol}) telah berhasil dicairkan.
-
-Terima kasih atas kepercayaan Anda menggunakan layanan ${billingProfile.companyName}.`
-      : `Halo ${customer},
-
-Kami dari ${billingProfile.companyName} menginformasikan bahwa terdapat dana lebih/cashback sebesar ${formatRupiah(nominal)} untuk transaksi pengurusan ${orderNo} (${nopol}) yang siap dicairkan.
-
-Mohon konfirmasi rekening tujuan pencairan Anda.
-Terima kasih.`;
-    const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(messageText)}`;
-    window.open(waUrl, "_blank");
-    toast.success(`Membuka WhatsApp untuk konfirmasi cashback ke ${customer} (${phone})`);
-  };
-
-  // Void Payment Execution (Tahap 2)
-  const handleConfirmVoidPayment = async () => {
-    if (!voidTargetPayment || voidPaymentRef.current) return;
-    actionFeedback.clearError("finance-payment-void");
-    if (!voidReasonText || voidReasonText.trim().length < 10) {
-      const err = new ActionApiError(400, "VALIDATION_ERROR", "Alasan pembatalan (Void) wajib diisi minimal 10 karakter sebagai bukti audit.");
-      const classified = actionFeedback.setError("finance-payment-void", err);
-      toast.error(classified.message);
-      return;
-    }
-    voidPaymentRef.current = true;
-    try {
-      setIsSubmittingVoid(true);
-      await voidInvoicePayment(voidTargetPayment.invoiceId, voidTargetPayment.paymentId, voidReasonText.trim());
-      toast.success(`Pembayaran ${formatRupiah(voidTargetPayment.nominal)} berhasil dibatalkan (Void) dan saldo kas disesuaikan.`);
-      setVoidTargetPayment(null);
-      setVoidReasonText("");
-
-      if (lunasTargetItem) {
-        const validInvoiceNo = extractValidInvoiceNo(lunasTargetItem);
-        if (validInvoiceNo) {
-          const token = localStorage.getItem("auth_token") || localStorage.getItem("sun89_auth_token") || "";
-          const res = await fetchWithTimeout(
-            `${APP_CONFIG.apiBaseUrl}/finance/invoices/${encodeURIComponent(validInvoiceNo)}/payments`,
-            { headers: token ? { Authorization: `Bearer ${token}` } : {} },
-            10000
-          );
-          if (res.ok) {
-            const payload = await res.json();
-            if (payload?.success && Array.isArray(payload.data)) {
-              setTargetPayments(payload.data);
-            }
-          }
-        }
-      }
-    } catch (err: any) {
-      const classified = actionFeedback.setError("finance-payment-void", err, {
-        actionLabel: "membatalkan transaksi pembayaran",
-      });
-      toast.error(classified.message);
-    } finally {
-      voidPaymentRef.current = false;
-      setIsSubmittingVoid(false);
-    }
-  };
 
   // Void Cashback Payout Execution (Tahap 2)
   const handleConfirmVoidCashback = async () => {
@@ -1675,7 +1461,6 @@ Terima kasih.`;
       <FinanceDetailPage
         subTabTitle={viewingItem.subTabTitle}
         item={viewingItem.item}
-        columns={viewingItem.columns}
         onBack={handleBackFromDetail}
         autoOpenVerifyInitialPayment={viewingItem.autoOpenVerifyInitialPayment}
       />
@@ -1825,23 +1610,6 @@ Terima kasih.`;
       }
       return true;
     });
-
-    const handleAddSubmit = (rows: any[]) => {
-      rows.forEach((row) => {
-        addKasMessenger({
-          tanggal: row.tanggal || new Date().toLocaleDateString("id-ID"),
-          jenis: row.jenis || "Operasional",
-          messenger: row.messenger || messengerOptions[0] || "Rudi Hartono",
-          keterangan: row.keterangan || "",
-          in: parseInt(row.in) || 0,
-          out: parseInt(row.out) || 0,
-          orderNo: extractOrderNo(row.orderNo),
-          total: undefined, // Dihitung otomatis oleh running total sistem
-        });
-      });
-      setIsAdding(false);
-      toast.success(`${rows.length} data kas messenger berhasil ditambahkan`);
-    };
 
     const handleOpenReview = (r: ReimbursementRequest) => {
       if (r.status === "Dibayar") {
@@ -2028,7 +1796,7 @@ Terima kasih.`;
                   }
                   setIsAddKasMessengerOpen(true);
                 }}
-                onView={(item) => setViewingItem({ item, subTabTitle: "Kas messenger", columns: kasMessengerColumns })}
+                onView={(item) => setViewingItem({ item, subTabTitle: "Kas messenger" })}
                 onEdit={async (item, updated) => {
                   const inVal = Number(updated.in || 0);
                   const outVal = Number(updated.out || 0);
@@ -2730,26 +2498,6 @@ Terima kasih.`;
     const totalKredit = kasKantorData.reduce((acc, item) => acc + item.kredit, 0);
     const saldoAkhirKantor = totalDebit - totalKredit;
 
-    const handleAddSubmit = (rows: any[]) => {
-      rows.forEach((row) => {
-        const isDebit = String(row.status || "").toLowerCase().includes("debit") || row.status === "Pemasukan";
-        const nominal = parseInt(row.nominal) || parseInt(row.debit) || parseInt(row.kredit) || 0;
-        addKasKantor({
-          tanggal: row.tanggal || new Date().toLocaleDateString("id-ID"),
-          status: isDebit ? "Debit" : "Kredit",
-          kategori: row.kategori || STANDARD_EXPENSE_CATEGORIES[0],
-          keterangan: row.keterangan || "",
-          penanggungJawab: row.penanggungJawab || undefined,
-          debit: isDebit ? nominal : 0,
-          kredit: !isDebit ? nominal : 0,
-          orderNo: extractOrderNo(row.orderNo),
-          total: undefined, // Dihitung otomatis oleh saldo berjalan sistem
-        });
-      });
-      setIsAdding(false);
-      toast.success(`${rows.length} data kas kantor berhasil ditambahkan`);
-    };
-
     // Modern modal dialog handles adding kas kantor transactions
 
     return (
@@ -2768,7 +2516,7 @@ Terima kasih.`;
               }
               setIsAddKasKantorOpen(true);
             }}
-            onView={(item) => setViewingItem({ item, subTabTitle: "Kas kantor", columns: kasKantorColumns })}
+            onView={(item) => setViewingItem({ item, subTabTitle: "Kas kantor" })}
             onEdit={async (item, updated) => {
               const rawStatus = String(updated.status || "Debit").toLowerCase();
               const isDebit = rawStatus.includes("debit") || rawStatus === "pemasukan";
@@ -2926,7 +2674,7 @@ Terima kasih.`;
             data={pengeluaranData}
             subTabTitle="Pengeluaran"
             onAdd={() => setIsAdding(true)}
-            onView={(item) => setViewingItem({ item, subTabTitle: "Pengeluaran", columns: pengeluaranColumns })}
+            onView={(item) => setViewingItem({ item, subTabTitle: "Pengeluaran" })}
             onEdit={(item, updated) => updatePengeluaran(item.id, updated)}
             onDelete={(item, reason) => deletePengeluaran(item.id, reason || "")}
             searchPlaceholder="Cari berdasarkan keterangan pengeluaran..."
@@ -3254,7 +3002,6 @@ Terima kasih.`;
                     setViewingItem({
                       item,
                       subTabTitle: "Belum & Kurang Bayar",
-                      columns: belumBayarColumns,
                       autoOpenVerifyInitialPayment: true,
                     })
                   }
@@ -3312,7 +3059,7 @@ Terima kasih.`;
                 variant="ghost"
                 size="sm"
                 className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted font-medium whitespace-nowrap"
-                onClick={() => setViewingItem({ item, subTabTitle: "Belum & Kurang Bayar", columns: belumBayarColumns })}
+                onClick={() => setViewingItem({ item, subTabTitle: "Belum & Kurang Bayar" })}
                 title="Lihat rincian lengkap transaksi"
               >
                 <Eye className="w-3 h-3" />
@@ -4088,7 +3835,7 @@ Terima kasih.`;
                 variant="ghost"
                 size="sm"
                 className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted font-medium whitespace-nowrap"
-                onClick={() => setViewingItem({ item, subTabTitle: "Profit Terpending", columns: profitPendingColumns })}
+                onClick={() => setViewingItem({ item, subTabTitle: "Profit Terpending" })}
                 title="Lihat rincian transaksi"
               >
                 <Eye className="w-3 h-3" />
@@ -4274,7 +4021,7 @@ Terima kasih.`;
 
     const totalKelebihan = displayCashbackData.reduce((acc: number, item: any) => acc + (item.nominalKelebihan || item.jumlahCashback || 0), 0);
     const totalPendingCount = displayCashbackData.filter((item: any) => !isItemPaid(item)).length;
-    const totalSudahDibayarCount = displayCashbackData.length - totalPendingCount;
+    const _totalSudahDibayarCount = displayCashbackData.length - totalPendingCount;
     const totalHistoryNominal = cashbackHistoryData.reduce(
       (acc: number, item: any) => acc + Number(item.jumlahCashback || item.nominalKelebihan || item.nominalKomisi || 0),
       0
@@ -4553,7 +4300,7 @@ Terima kasih.`;
                 variant="ghost"
                 size="sm"
                 className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted font-medium whitespace-nowrap"
-                onClick={() => setViewingItem({ item, subTabTitle: "Cashback terpending", columns: cashbackPendingColumns })}
+                onClick={() => setViewingItem({ item, subTabTitle: "Cashback terpending" })}
                 title="Lihat rincian transaksi"
               >
                 <Eye className="w-3 h-3" />

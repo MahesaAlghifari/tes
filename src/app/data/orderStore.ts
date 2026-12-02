@@ -106,7 +106,6 @@ export function generateNextOrderAndInvoiceNo(
 class OrderStore {
   private repository: IOrderRepository = orderRepository;
   private listeners: Set<() => void> = new Set();
-  private orderCounter = 100;
 
   constructor() {
     // Listen to repository data provider updates

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { pricingStore, resolveSamsatId } from "../src/app/data/pricingStore";
 import { pricingRepository } from "../src/data/repositories/pricingRepository";
-import { WILAYAH_ADMINISTRATIF_LIST } from "../src/domain/pricing/wilayahIndonesiaData";
+import { WILAYAH_ADMINISTRATIF_LIST } from "../server/src/database/wilayahData";
 import type { SamsatMasterItem } from "../src/domain/pricing/types";
 
 const INITIAL_10_TEST_SAMSAT: SamsatMasterItem[] = [

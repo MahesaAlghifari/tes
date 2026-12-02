@@ -156,7 +156,6 @@ export class UserService {
 
   public deleteUser(id: number | string, user?: TokenPayload | null): boolean {
     const existing = this.getById(id);
-    const isCallerSvp = user?.role === "administrator";
 
     // Strictly protect SVP accounts from deletion
     if (existing.jabatan === "SVP" || (existing as any).role === "administrator" || (existing as any).role === "svp") {

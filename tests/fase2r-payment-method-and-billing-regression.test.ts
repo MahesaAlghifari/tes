@@ -227,7 +227,6 @@ test("PHASE 2R PAYMENT METHOD CONSISTENCY & BILLING REGRESSION SUITE (Isolated D
     // Static verification: ALL 8 billing/print/WA consumers gate on approval + zero Transfer BCA in schema backfill
     const printConsumers = [
       "src/app/components/InvoiceA5Dialog.tsx",
-      "src/app/components/InvoiceDialog.tsx",
       "src/app/components/KwitansiA5Dialog.tsx",
       "src/app/components/VoucherRefundDialog.tsx",
       "src/app/components/DetailOrderPrintDialog.tsx",

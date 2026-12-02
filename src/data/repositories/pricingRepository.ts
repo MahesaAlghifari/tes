@@ -5,7 +5,6 @@
 
 import {
   SamsatCostItem,
-  OrderCostSnapshot,
   IPricingDataProvider,
   WilayahAdministratif,
   ProvinceSummaryItem,

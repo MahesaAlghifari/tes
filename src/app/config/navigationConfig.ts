@@ -17,7 +17,6 @@ import {
   CreditCard,
   FileText,
   DollarSign,
-  Receipt,
   BarChart3,
   Building2,
   Users,

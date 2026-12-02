@@ -234,56 +234,6 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-/**
- * Stale Temporary Directory Sweeper.
- * Sweeps only directories matching sun89_test_* in os.tmpdir() that have a valid ownership marker,
- * are older than maxAgeMs (default 1 hour), and whose creating PID is confirmed dead.
- */
-export function sweepStaleTestDirectories(maxAgeMs = 3600000): { swept: number; skipped: number } {
-  const tmpBase = os.tmpdir();
-  let swept = 0;
-  let skipped = 0;
-
-  let entries: string[] = [];
-  try {
-    entries = fs.readdirSync(tmpBase).filter((n) => n.startsWith("sun89_test_"));
-  } catch (_) {
-    return { swept: 0, skipped: 0 };
-  }
-
-  const now = Date.now();
-
-  for (const entry of entries) {
-    const fullPath = path.join(tmpBase, entry);
-    const markerFile = path.join(fullPath, ".sun89_owner.json");
-
-    if (!fs.existsSync(markerFile)) {
-      skipped++;
-      continue;
-    }
-
-    try {
-      const raw = fs.readFileSync(markerFile, "utf8");
-      const marker = JSON.parse(raw) as TestOwnershipMarker;
-
-      const age = now - (marker.createdAt || 0);
-      const isDead = !isProcessAlive(marker.pid);
-
-      // Only delete if older than threshold AND creating process is confirmed dead
-      if (age > maxAgeMs && isDead) {
-        fs.rmSync(fullPath, { recursive: true, force: true });
-        swept++;
-      } else {
-        skipped++;
-      }
-    } catch (_) {
-      skipped++;
-    }
-  }
-
-  return { swept, skipped };
-}
-
 // Install process termination safety hooks
 process.on("exit", () => {
   for (const dir of _activeProcessTestDirs) {

@@ -1,15 +1,12 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import {
   ArrowLeft,
-  Truck,
   CheckCircle2,
   AlertTriangle,
-  FileText,
   Clock,
-  ShieldCheck,
   Building2,
   Phone,
   User,

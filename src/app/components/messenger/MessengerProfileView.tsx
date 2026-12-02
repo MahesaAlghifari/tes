@@ -4,11 +4,6 @@ import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { Avatar, AvatarFallback } from "../ui/avatar";
 import {
-  User,
-  ShieldCheck,
-  CheckCircle2,
-  Clock,
-  Receipt,
   LogOut,
   Smartphone,
   Info,

@@ -18,24 +18,17 @@ import { isFullyPaid } from "../../domain/finance/paymentMapping";
 import {
   DAY_MS,
   getWibPartsFromEpochMs,
-  matchesPeriodWib,
   parseDateFlexibleWib,
 } from "../../domain/finance/datePeriod";
-import {
-  CanonicalLabaRugiSummary,
-  isQuarantinedInvoice,
-} from "../../domain/finance/labaRugiCanonical";
 import {
   normalizeProfitCategoryKey,
   toWibDateYmd,
 } from "../../domain/finance/paymentMethodCanonical";
 import {
   ActiveServiceCatalogEntry,
-  LabaRugiWaterfallData,
   SalesTrendResult,
   ServiceMetricInsights,
   TrendGranularity,
-  buildLabaRugiWaterfallSteps,
   buildSalesTrendSeries,
   computeServiceMetricInsights,
 } from "../../domain/finance/profitAnalyticsHelpers";
@@ -50,17 +43,6 @@ import {
   CANONICAL_SERVICES_METADATA,
 } from "../components/DataPenjualan";
 
-export interface DashboardStats {
-  berkasAktifCount: number;
-  totalClientCount: number;
-  taskPendingCount: number;
-  totalOrderCount: number;
-  orderSelesaiCount: number;
-  revenueTotal: number;
-  outstandingTotal: number;
-  realizedProfitTotal: number;
-  saldoKasKantor: number;
-}
 
 export interface ServiceDistributionItem {
   name: string;
@@ -300,99 +282,6 @@ export function formatRelativeTime(date: Date): string {
   });
 }
 
-/**
- * Calculates operational KPIs from OrderStore
- */
-export function getOperationalKPIs(
-  activeOrders: Record<StageName, OperationalOrder[]>,
-  archivedOrders: OperationalOrder[]
-) {
-  let activeCount = 0;
-  const stageCounts: Record<StageName, number> = {
-    "Verifikasi": 0,
-    "Penjadwalan": 0,
-    "Verifikasi Dokumen": 0,
-    "Proses Samsat": 0,
-    "Verifikasi Ulang": 0,
-    "Supervisi": 0,
-    "Pengantaran": 0,
-    "Dokumen Telah Diterima": 0,
-  };
-
-  const clientSet = new Set<string>();
-
-  for (const stage of STAGES) {
-    const orders = activeOrders[stage] || [];
-    stageCounts[stage] = orders.length;
-    activeCount += orders.length;
-    orders.forEach((o) => {
-      if (o.customer) clientSet.add(o.customer.trim().toLowerCase());
-    });
-  }
-
-  archivedOrders.forEach((o) => {
-    if (o.customer) clientSet.add(o.customer.trim().toLowerCase());
-  });
-
-  // Pending tasks: orders awaiting assignment, in verification, or with pending status
-  let pendingTasksCount = 0;
-  for (const stage of STAGES) {
-    for (const order of activeOrders[stage] || []) {
-      if (
-        order.currentStep <= 2 &&
-        (!order.messenger || order.messenger === "Belum Ditugaskan")
-      ) {
-        pendingTasksCount++;
-      } else if (order.messengerTaskStatus === "Pending") {
-        pendingTasksCount++;
-      }
-    }
-  }
-
-  const orderSelesaiCount = (activeOrders["Dokumen Telah Diterima"]?.length || 0) + archivedOrders.length;
-  const totalOrderCount = activeCount + archivedOrders.length;
-
-  return {
-    activeOrdersCount: activeCount,
-    totalOrderCount,
-    orderSelesaiCount,
-    totalClientCount: clientSet.size,
-    pendingTasksCount,
-    stageCounts,
-  };
-}
-
-/**
- * Calculates active orders matching a given timeframe filter
- */
-export function getBerkasCountByFilter(
-  activeOrders: Record<StageName, OperationalOrder[]>,
-  filter: "hari" | "minggu" | "bulan" | "tahun"
-): number {
-  let allActive: OperationalOrder[] = [];
-  for (const stage of STAGES) {
-    allActive = allActive.concat(activeOrders[stage] || []);
-  }
-
-  if (filter === "tahun") {
-    return allActive.length;
-  }
-
-  const now = new Date();
-  const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const startOfWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-
-  return allActive.filter((o) => {
-    const d = parseDateSafe(o.createdAt);
-    if (!d) return true; // if date unparsed, count as active
-
-    if (filter === "hari") return d >= startOfDay;
-    if (filter === "minggu") return d >= startOfWeek;
-    if (filter === "bulan") return d >= startOfMonth;
-    return true;
-  }).length;
-}
 
 /**
  * Calculates financial KPIs from FinanceStore
@@ -504,63 +393,6 @@ export function getServiceDistribution(
   ];
 }
 
-/**
- * Computes Monthly Trend from real orders & profit data
- * Builds 6 rolling month buckets
- */
-export function getMonthlyTrend(
-  activeOrders: Record<StageName, OperationalOrder[]>,
-  archivedOrders: OperationalOrder[],
-  profitData: ProfitItem[]
-): MonthlyTrendItem[] {
-  const monthNames = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Ags", "Sep", "Okt", "Nov", "Des"];
-  
-  // Construct 6-month window ending with current month
-  const now = new Date();
-  const buckets: { year: number; month: number; name: string; profit: number; orders: number }[] = [];
-
-  for (let i = 5; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    buckets.push({
-      year: d.getFullYear(),
-      month: d.getMonth(),
-      name: monthNames[d.getMonth()],
-      profit: 0,
-      orders: 0,
-    });
-  }
-
-  // Aggregate orders by creation month
-  const tallyOrder = (order: OperationalOrder) => {
-    const d = parseDateSafe(order.createdAt);
-    if (!d) return;
-    const bucket = buckets.find((b) => b.year === d.getFullYear() && b.month === d.getMonth());
-    if (bucket) {
-      bucket.orders++;
-    }
-  };
-
-  for (const stage of STAGES) {
-    (activeOrders[stage] || []).forEach(tallyOrder);
-  }
-  archivedOrders.forEach(tallyOrder);
-
-  // Aggregate realized profits by transaction month
-  profitData.forEach((p) => {
-    const d = parseDateSafe(p.tanggal);
-    if (!d) return;
-    const bucket = buckets.find((b) => b.year === d.getFullYear() && b.month === d.getMonth());
-    if (bucket) {
-      bucket.profit += p.profit || 0;
-    }
-  });
-
-  return buckets.map((b) => ({
-    name: b.name,
-    profit: b.profit,
-    orders: b.orders,
-  }));
-}
 
 /**
  * Derives Calendar Reminders from real operational stages and unpaid invoices
@@ -638,58 +470,6 @@ export function getCalendarReminders(
   return reminders;
 }
 
-/**
- * Filter reminders for a specific selected date
- */
-export function getRemindersForDate(
-  reminders: CalendarReminderItem[],
-  selectedDate?: Date
-): CalendarReminderItem[] {
-  if (!selectedDate) return [];
-  const targetYear = selectedDate.getFullYear();
-  const targetMonth = selectedDate.getMonth();
-  const targetDay = selectedDate.getDate();
-
-  return reminders.filter((r) => {
-    return (
-      r.date.getFullYear() === targetYear &&
-      r.date.getMonth() === targetMonth &&
-      r.date.getDate() === targetDay
-    );
-  });
-}
-
-/**
- * Derives Recent Activities from AuditLog (authoritative source of real system activities)
- */
-export function getRecentActivities(
-  auditLogs: AuditLogEntry[],
-  activeOrders?: Record<StageName, OperationalOrder[]>,
-  invoices?: InvoiceBillingRecord[]
-): DashboardActivityItem[] {
-  // Map real audit logs to Dashboard activities
-  if (auditLogs.length > 0) {
-    return auditLogs.slice(0, 6).map((log) => {
-      const actionUpper = (log.action || "").toUpperCase();
-      const type: "success" | "pending" | "warning" =
-        actionUpper === "CREATE" || actionUpper === "APPROVE" || actionUpper === "ARCHIVE"
-          ? "success"
-          : actionUpper === "UPDATE"
-          ? "pending"
-          : "warning";
-
-      return {
-        id: `audit-${log.id}`,
-        type,
-        message: `${log.module}: ${log.details}`,
-        time: formatRelativeTime(log.timestamp),
-        rawDate: log.timestamp,
-      };
-    });
-  }
-
-  return getOperationalRecentActivities(activeOrders, invoices);
-}
 
 /**
  * Safe operational activity feed derived from orders & non-cancelled invoices
@@ -833,143 +613,6 @@ export function getKasMessengerSummary(
   };
 }
 
-/**
- * Derives 8-stage pipeline breakdown from stageCounts
- */
-export function getDashboardStagePipeline(
-  stageCounts: Record<StageName, number>
-): StagePipelineItem[] {
-  const totalActive = STAGES.reduce((sum, s) => sum + (stageCounts[s] || 0), 0);
-  return STAGES.map((stage, index) => {
-    const count = stageCounts[stage] || 0;
-    const sharePct = totalActive > 0 ? Math.round((count / totalActive) * 100) : 0;
-    const isBottleneck = index < 6 && totalActive > 0 && count >= Math.max(3, Math.ceil(totalActive * 0.35));
-    return {
-      stage,
-      step: index + 1,
-      count,
-      sharePct,
-      isBottleneck,
-    };
-  });
-}
-
-/**
- * Derives prioritized operational & financial action queue respecting RBAC capabilities
- */
-export function getDashboardActionQueue(params: {
-  activeOrders: Record<StageName, OperationalOrder[]>;
-  belumBayarList: Array<{ sisa?: number; remaining?: number; totalTagihan?: number; terbayar?: number; status?: string; billingStatus?: string; isCancelled?: boolean }>;
-  profitPendingList: Array<{ profit?: number; pendingProfit?: number }>;
-  cashbackPendingList: Array<{ cashback?: number }>;
-  reimbursements: ReimbursementRequest[];
-  capabilities: DashboardCapabilities;
-}): DashboardActionItem[] {
-  const { activeOrders, belumBayarList, profitPendingList, cashbackPendingList, reimbursements, capabilities } = params;
-  const queue: DashboardActionItem[] = [];
-
-  if (capabilities.canViewOrderTracking) {
-    const stage1And2 = [...(activeOrders["Verifikasi"] || []), ...(activeOrders["Penjadwalan"] || [])];
-    const unassigned = stage1And2.filter(
-      (o) => !o.messenger || o.messenger === "Belum Ditugaskan"
-    );
-    if (unassigned.length > 0) {
-      queue.push({
-        id: "action-unassigned-orders",
-        title: "Berkas Belum Ditugaskan",
-        subtitle: "Tahap Verifikasi & Penjadwalan menunggu penugasan messenger",
-        count: unassigned.length,
-        severity: "warning",
-        href: "/order/tracking",
-        badgeText: `${unassigned.length} Berkas`,
-      });
-    }
-
-    const supervisiOrders = activeOrders["Supervisi"] || [];
-    if (supervisiOrders.length > 0) {
-      queue.push({
-        id: "action-stage6-supervisi",
-        title: "Menunggu Supervisi (Tahap 6)",
-        subtitle: capabilities.canManageStage6
-          ? "Berkas siap diperiksa dan disetujui SVP sebelum pengantaran"
-          : "Sedang dalam antrean persetujuan SVP",
-        count: supervisiOrders.length,
-        severity: "info",
-        href: "/order/tracking",
-        badgeText: `${supervisiOrders.length} Berkas`,
-      });
-    }
-  }
-
-  if (capabilities.canViewKasMessenger) {
-    const pendingReimb = reimbursements.filter(
-      (r) => r.status === "Diajukan" || r.status === "Sedang Ditinjau"
-    );
-    if (pendingReimb.length > 0) {
-      const totalReimb = pendingReimb.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
-      queue.push({
-        id: "action-reimbursement",
-        title: "Pengajuan Biaya Messenger",
-        subtitle: "Menunggu tinjauan atau persetujuan pencairan kas",
-        count: pendingReimb.length,
-        amountLabel: formatCurrencyFullIdr(totalReimb),
-        severity: "warning",
-        href: "/finance/kas-messenger",
-        badgeText: `${pendingReimb.length} Pengajuan`,
-      });
-    }
-  }
-
-  if (capabilities.canViewBelumBayar) {
-    const activeUnpaid = belumBayarList.filter(
-      (inv) => inv.status !== "CANCELLED" && inv.billingStatus !== "CANCELLED" && !inv.isCancelled
-    );
-    if (activeUnpaid.length > 0) {
-      const unpaidTotal = activeUnpaid.reduce((sum, inv) => {
-        const rem = inv.remaining ?? inv.sisa ?? Math.max(0, (inv.totalTagihan || 0) - (inv.terbayar || 0));
-        return sum + (Number(rem) || 0);
-      }, 0);
-      queue.push({
-        id: "action-belum-bayar",
-        title: "Tagihan Belum & Kurang Bayar",
-        subtitle: "Perlu penagihan atau verifikasi pelunasan customer",
-        count: activeUnpaid.length,
-        amountLabel: formatCurrencyFullIdr(unpaidTotal),
-        severity: "danger",
-        href: "/finance/belum-bayar",
-        badgeText: `${activeUnpaid.length} Tagihan`,
-      });
-    }
-  }
-
-  if (capabilities.canViewProfitPending && profitPendingList.length > 0) {
-    queue.push({
-      id: "action-profit-pending",
-      title: "Profit Terpending",
-      subtitle: "Pembayaran lunas menunggu penyelesaian berkas Samsat",
-      count: profitPendingList.length,
-      severity: "primary",
-      href: "/finance/profit-pending",
-      badgeText: `${profitPendingList.length} Berkas`,
-    });
-  }
-
-  if (capabilities.canViewCashbackPending && cashbackPendingList.length > 0) {
-    const cashbackTotal = cashbackPendingList.reduce((sum, c) => sum + (Number(c.cashback) || 0), 0);
-    queue.push({
-      id: "action-cashback-pending",
-      title: "Cashback Terpending",
-      subtitle: "Komitmen cashback menunggu pencairan atau konfirmasi",
-      count: cashbackPendingList.length,
-      amountLabel: cashbackTotal > 0 ? formatCurrencyFullIdr(cashbackTotal) : undefined,
-      severity: "info",
-      href: "/finance/cashback-pending",
-      badgeText: `${cashbackPendingList.length} Antrean`,
-    });
-  }
-
-  return queue;
-}
 
 /**
  * Returns Asia/Jakarta (WIB) YYYY-MM-DD and preset bounds aligned with Profit / Laba Rugi
@@ -1239,137 +882,6 @@ export function buildDashboardSalesAndServiceAnalytics(params: {
       items,
     },
     sourceMode,
-  };
-}
-
-/**
- * Section 2: Computes Dashboard Laba Rugi Waterfall using the exact canonical
- * calculation & accrual rules of LabaRugiStatementView (100% Rp parity).
- */
-export function buildDashboardLabaRugiWaterfall(params: {
-  canonicalSummary: CanonicalLabaRugiSummary;
-  invoices: InvoiceBillingRecord[];
-  activePreset: DashboardPeriodPreset;
-  startDate: string;
-  endDate: string;
-  includeProfitPending: boolean;
-  includeCashbackPending: boolean;
-  includeTagihanCustomer: boolean;
-  today?: Date;
-}): {
-  waterfall: LabaRugiWaterfallData;
-  pendingProfitNominal: number;
-  pendingCashbackNominal: number;
-  uncollectedServiceProfit: number;
-  finalLabaBersih: number;
-  baseLabaBersih: number;
-} {
-  const {
-    canonicalSummary,
-    invoices,
-    activePreset,
-    startDate,
-    endDate,
-    includeProfitPending,
-    includeCashbackPending,
-    includeTagihanCustomer,
-    today = new Date(),
-  } = params;
-
-  const isDateInPeriod = (dateStr?: string | null): boolean => {
-    if (activePreset === "all") return true;
-    const d = parseDateFlexibleWib(dateStr);
-    if (!d) return false;
-    return matchesPeriodWib(d, "custom", today, startDate, endDate);
-  };
-
-  const periodInvoices = (invoices || []).filter((inv: any) => {
-    if (isQuarantinedInvoice(inv)) return false;
-    if (
-      inv.status === "CANCELLED" ||
-      inv.billingStatus === "CANCELLED" ||
-      Boolean(inv.isCancelled) ||
-      inv.is_void === 1
-    ) {
-      return false;
-    }
-    const dStr = inv.tanggalBayar || inv.tanggal || inv.tanggalInvoice || inv.createdAt || "";
-    return isDateInPeriod(dStr);
-  });
-
-  const filteredTagihanCustomer = periodInvoices.filter((inv: any) => {
-    const sisa = Number(inv.sisa ?? inv.sisaTagihan ?? 0);
-    return sisa > 0;
-  });
-
-  let uncollectedServiceProfit = 0;
-  filteredTagihanCustomer.forEach((inv: any) => {
-    const total = Number(inv.totalTagihan ?? inv.total_tagihan ?? 0);
-    const sisa = Number(inv.sisa ?? inv.sisaTagihan ?? 0);
-    const samsat = Number(inv.biayaSamsat ?? inv.biaya_samsat ?? 0);
-    if (total > 0 && sisa > 0) {
-      const profitPart = Math.max(0, total - samsat);
-      uncollectedServiceProfit += Math.round(profitPart * (sisa / total));
-    }
-  });
-
-  const computePendingOverpayment = (inv: any): number => {
-    if (inv?.cashbackCompletionStatus === "COMPLETED" || Boolean(inv?.cashbackCompletedAt)) {
-      return 0;
-    }
-    if (String(inv?.refundStatus || "").toUpperCase() === "PROCESSED") {
-      return 0;
-    }
-    const explicit = Number(inv?.overpayment || 0);
-    const total = Number(inv?.totalTagihan ?? inv?.total_tagihan ?? 0);
-    const paid = Number(inv?.terbayar ?? inv?.dibayar ?? 0);
-    const derived = total > 0 ? Math.max(0, paid - total) : 0;
-    return Math.max(explicit, derived);
-  };
-
-  let rawPendingCb = 0;
-  periodInvoices.forEach((inv: any) => {
-    if (inv.cashbackCompletionStatus === "COMPLETED" || Boolean(inv.cashbackCompletedAt)) return;
-    const cbNominal = Number(inv.cashback ?? inv.cashback_nominal ?? 0);
-    const cbStatus = String(inv.cashbackStatus ?? inv.cashback_status ?? "PENDING").toUpperCase();
-    if (cbNominal > 0 && cbStatus === "PENDING") {
-      rawPendingCb += cbNominal;
-    }
-    rawPendingCb += computePendingOverpayment(inv);
-  });
-
-  const pendingProfitNominal = canonicalSummary.pendingProfit;
-  const pendingCashbackNominal = Math.max(rawPendingCb, canonicalSummary.pendingCashback || 0);
-  const baseLabaBersih = canonicalSummary.labaRugiBersih;
-
-  let finalLabaBersih = baseLabaBersih;
-  if (includeProfitPending) finalLabaBersih += pendingProfitNominal;
-  if (includeCashbackPending) finalLabaBersih -= pendingCashbackNominal;
-  if (includeTagihanCustomer) finalLabaBersih += uncollectedServiceProfit;
-
-  const waterfall = buildLabaRugiWaterfallSteps({
-    totalPemasukan: canonicalSummary.totalPemasukan,
-    totalPendapatanJasa: canonicalSummary.totalPendapatanJasa,
-    pengeluaranKantor: canonicalSummary.pengeluaranKantor,
-    pengeluaranMessenger: canonicalSummary.pengeluaranMessenger,
-    realizedCashback: canonicalSummary.realizedCashback,
-    baseLabaBersih,
-    includeProfitPending,
-    pendingProfitNominal,
-    includeCashbackPending,
-    pendingCashbackNominal,
-    includeTagihanCustomer,
-    uncollectedServiceProfit,
-    finalLabaBersih,
-  });
-
-  return {
-    waterfall,
-    pendingProfitNominal,
-    pendingCashbackNominal,
-    uncollectedServiceProfit,
-    finalLabaBersih,
-    baseLabaBersih,
   };
 }
 

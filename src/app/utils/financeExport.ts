@@ -67,7 +67,7 @@ function triggerBlobDownload(content: string, filename: string, mimeType = "text
 /**
  * Dispatches HTML printable document via iframe or preview window.
  */
-function dispatchPrintableDocument(htmlContent: string, title: string, action: "download" | "print"): void {
+function dispatchPrintableDocument(htmlContent: string, action: "download" | "print"): void {
   if (action === "download") {
     // Open in new preview tab with document title set so "Save as PDF" uses correct filename
     const previewWindow = window.open("", "_blank");
@@ -253,15 +253,6 @@ export function exportLabaRugiToPDF(params: LabaRugiExportParams, action: "downl
     hour: "2-digit",
     minute: "2-digit",
   });
-
-  const totalRow =
-    params.tableRows.find((r) => r.sumber.toUpperCase() === "TOTAL") ||
-    params.tableRows[params.tableRows.length - 1] || {
-      sumber: "TOTAL",
-      uangMasuk: 0,
-      uangKeluar: 0,
-      keterangan: "-",
-    };
 
   const html = `<!DOCTYPE html>
 <html lang="id">
@@ -621,7 +612,7 @@ export function exportLabaRugiToPDF(params: LabaRugiExportParams, action: "downl
 </body>
 </html>`;
 
-  dispatchPrintableDocument(html, filename, action);
+  dispatchPrintableDocument(html, action);
 }
 
 // =========================================================================
@@ -1170,7 +1161,7 @@ export function exportProfitToPDF(params: ProfitExportParams, action: "download"
 </body>
 </html>`;
 
-  dispatchPrintableDocument(html, filename, action);
+  dispatchPrintableDocument(html, action);
 }
 
 // =========================================================================
@@ -1967,7 +1958,6 @@ export function buildFinancePDFHtml(options: PDFExportOptions): string {
 }
 
 export function exportToPDF(options: PDFExportOptions): void {
-  const filename = getFinanceExportFilename(options.title, "pdf", options.periodLabel);
   const html = buildFinancePDFHtml(options);
-  dispatchPrintableDocument(html, filename, options.action || "download");
+  dispatchPrintableDocument(html, options.action || "download");
 }

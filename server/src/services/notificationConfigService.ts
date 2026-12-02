@@ -86,7 +86,7 @@ export class NotificationConfigService {
    */
   public async sendTestEmail(
     targetEmail?: string,
-    requestedBy = "admin"
+    _requestedBy = "admin"
   ): Promise<{ success: boolean; message: string; log: NotificationLogRecord }> {
     const settings = this.getSettings();
     const recipient = targetEmail?.trim() || settings.recipientEmails[0];

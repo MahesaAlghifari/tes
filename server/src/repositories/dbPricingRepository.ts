@@ -1167,7 +1167,6 @@ export class DbPricingRepository {
     ensureServiceStandardColumns();
     const serviceId = params.serviceId;
     const serviceName = params.serviceName || serviceId;
-    const baseline = SERVICE_CANONICAL_BASELINES[serviceId] || { jasa: 250000, kurir: 50000 };
     const dynStd = this.getServiceStandardByServiceId(serviceId);
 
     const allOffices = db

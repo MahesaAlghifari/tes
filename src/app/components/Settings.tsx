@@ -13,7 +13,6 @@ import {
   Save,
   Info,
   Loader2,
-  CheckCircle2,
   Database,
 } from "lucide-react";
 import { toast } from "sonner";

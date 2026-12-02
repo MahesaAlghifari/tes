@@ -191,25 +191,6 @@ export const TRANSACTIONAL_AUDIT_RULES: TransactionalAuditRule[] = [
   },
 ];
 
-export const TRANSACTIONAL_AUDIT_MODULES = TRANSACTIONAL_AUDIT_RULES.map((r) => r.module);
-
-export const PRESERVED_AUDIT_MODULES = [
-  "Authentication",
-  "SISTEM",
-  "Manajemen Pengguna",
-  "Hak Akses",
-  "Master Data Biaya Layanan",
-  "Harga Dasar Samsat",
-  "Biaya Layanan",
-  "Master Layanan",
-  "Wilayah Administratif",
-  "Master Proses Samsat",
-  "Pengaturan Notifikasi",
-  "Notification Settings",
-  "Pelanggan",
-  "Kendaraan",
-];
-
 export type AuditLogCategory =
   | "AUTHENTICATION"
   | "SECURITY"

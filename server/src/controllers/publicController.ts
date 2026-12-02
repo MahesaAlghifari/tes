@@ -356,8 +356,6 @@ export async function getPublicPricingEstimate(req: Request, res: Response, next
  * server-side price enforcement, idempotency, and document upload handling.
  */
 export async function createPublicOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const uploadedDocIds: string[] = [];
-
   try {
     const rawBody = req.body || {};
 

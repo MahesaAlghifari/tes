@@ -206,21 +206,6 @@ export interface ReimbursementRequest {
   channel?: string;
 }
 
-// Multi-Day & Multi-Messenger Samsat Stage Execution
-export interface SamsatStageExecution {
-  stageId: string; // e.g. "samsat-cabut-berkas" or "samsat-daftar-masuk"
-  stageName: string; // "Cabut Berkas Samsat Asal" / "Pendaftaran Samsat Tujuan"
-  lokasiSamsat?: string;
-  assignedMessengerName?: string;
-  assignedMessengerId?: string;
-  acceptanceStatus: MessengerAcceptanceStatus;
-  status: "BELUM_MULAI" | "SEDANG_DIPROSES" | "MENUNGGU" | "SELESAI";
-  startedAt?: string;
-  completedAt?: string;
-  notes?: string;
-  proofPhotos?: string[];
-}
-
 // Full Operational Task Item
 export interface MessengerTaskItem {
   id: string | number;

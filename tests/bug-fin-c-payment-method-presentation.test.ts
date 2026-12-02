@@ -19,10 +19,6 @@ import {
 } from "../src/domain/finance/paymentMethodCanonical";
 import { extractPenjualanPaymentDisplay } from "../src/app/utils/financeFormatters";
 import { buildTableColumnsFromContract } from "../src/app/data/penjualanContractData";
-import {
-  matchesPaymentMethodFilter,
-  normalizePaymentCategory,
-} from "../src/app/components/FinancePaymentMethodSummary";
 import { normalizeBankMethodName } from "../src/app/components/finance/ProfitReconciliationView";
 import {
   formatPaymentMethodExportText,
@@ -368,17 +364,7 @@ describe("FIN-C: Payment Method Presentation Consistency", () => {
       assert.equal(rowCash["Metode Pembayaran Masuk"], "CASH");
     });
 
-    it("FinancePaymentMethodSummary & ProfitReconciliationView normalize Cash & Bank transfers consistently", () => {
-      assert.equal(normalizePaymentCategory("CASH"), "Tunai");
-      assert.equal(normalizePaymentCategory("Tunai (Kas Fisik)"), "Tunai");
-      assert.equal(normalizePaymentCategory("bca"), "Transfer BCA");
-      assert.equal(normalizePaymentCategory("mandiri"), "Transfer Mandiri");
-      assert.equal(normalizePaymentCategory(""), "");
-
-      assert.equal(matchesPaymentMethodFilter({ metodePembayaran: "CASH" }, "Tunai"), true);
-      assert.equal(matchesPaymentMethodFilter({ metodePembayaran: "Tunai (Kas Kantor)" }, "Cash"), true);
-      assert.equal(matchesPaymentMethodFilter({ metodePembayaran: "Transfer BCA" }, "BCA"), true);
-
+    it("ProfitReconciliationView normalizes Cash & Bank transfers consistently", () => {
       assert.equal(normalizeBankMethodName("Cash"), "Tunai");
       assert.equal(normalizeBankMethodName("Bank Mandiri"), "Transfer Mandiri");
       assert.equal(normalizeBankMethodName(null), "");

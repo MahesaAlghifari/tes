@@ -12,8 +12,6 @@ import {
   CheckCircle2,
   ExternalLink,
   Calendar,
-  Check,
-  X,
   AlertCircle,
   Lock,
 } from "lucide-react";
@@ -31,9 +29,6 @@ interface MessengerTaskCardProps {
   onViewDetail: (task: MessengerTaskItem) => void;
   onStartTask?: (task: MessengerTaskItem) => void;
   onContinueTask?: (task: MessengerTaskItem) => void;
-  onAcceptTask?: (task: MessengerTaskItem) => void;
-  onDeclineTask?: (task: MessengerTaskItem) => void;
-  isNewTaskMode?: boolean;
 }
 
 export function MessengerTaskCard({
@@ -41,11 +36,8 @@ export function MessengerTaskCard({
   onViewDetail,
   onStartTask,
   onContinueTask,
-  onAcceptTask,
-  onDeclineTask,
-  isNewTaskMode,
 }: MessengerTaskCardProps) {
-  const isPendingAcceptance = task.acceptanceStatus === "PENDING" || isNewTaskMode;
+  const isPendingAcceptance = task.acceptanceStatus === "PENDING";
   const isStartable =
     !isPendingAcceptance &&
     (task.status === "Belum Diambil" ||

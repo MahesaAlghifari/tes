@@ -7,7 +7,6 @@ import crypto from "node:crypto";
 import { CONFIG } from "../config/env";
 
 export const MODERN_ITERATIONS = 600000;
-export const INTERMEDIATE_ITERATIONS = 100000;
 export const LEGACY_ITERATIONS = 1000;
 const KEY_LEN = 64;
 const DIGEST = "sha512";

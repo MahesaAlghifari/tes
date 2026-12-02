@@ -38,7 +38,6 @@ import {
   CreditCard,
   Plus,
   Edit,
-  Trash2,
   Building,
   CheckCircle2,
   XCircle,
@@ -173,18 +172,6 @@ export function MetodePembayaranMaster() {
     setIsDeleting(false);
     setIsDeactivatingFromDelete(false);
     setIsDeleteOpen(true);
-  };
-
-  const handleToggleStatus = async (item: PaymentMethod) => {
-    const nextStatus = item.status === "Aktif" ? "Nonaktif" : "Aktif";
-    try {
-      await updateMethod(item.id, { status: nextStatus });
-      toast.success(
-        `Metode pembayaran '${item.nama_metode}' berhasil diubah menjadi ${nextStatus}.`
-      );
-    } catch (err: any) {
-      toast.error(err.message || "Gagal mengubah status metode pembayaran.");
-    }
   };
 
   const handleAddSubmit = async (e: React.FormEvent) => {
@@ -341,7 +328,7 @@ export function MetodePembayaranMaster() {
       label: "Metode Pembayaran",
       filterable: true,
       filterType: "text",
-      render: (val: string, item: PaymentMethod) => (
+      render: (val: string) => (
         <div className="flex items-center gap-2">
           <div className="w-7 h-7 rounded-md bg-primary/10 flex items-center justify-center text-primary shrink-0">
             <CreditCard className="w-3.5 h-3.5" />

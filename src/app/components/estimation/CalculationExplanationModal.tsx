@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect } from "react";
 import {
   Dialog,
   DialogContent,
@@ -57,8 +57,6 @@ export interface CalculationExplanationModalProps {
   wilayahName?: string;
   approvedRegionalRule?: import("../../../domain/estimation/types").RegionalTaxRuleConfig | null;
   pkbDasar?: number;
-  tanggalJatuhTempo?: string;
-  tanggalEstimasi?: string;
   programSamsat?: ProgramSamsat;
   /** @deprecated Fase 2C — dipertahankan opsional untuk snapshot historis. */
   kondisiBerkas?: KondisiBerkas;
@@ -75,8 +73,6 @@ export function CalculationExplanationModal({
   vehicleType = "Mobil",
   serviceType = "Perpanjangan 1 Tahun",
   pkbDasar = 0,
-  tanggalJatuhTempo = "",
-  tanggalEstimasi = "",
   programSamsat = "NORMAL",
   kondisiBerkas,
   wilayahAccId,

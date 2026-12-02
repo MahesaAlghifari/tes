@@ -9,10 +9,9 @@
  * 3. LiveSyncBadge & HeaderReloadButton: Reusable accessible UI components for Admin & Messenger headers.
  */
 
-import React, { useState, useEffect, useCallback, useRef } from "react";
-import { RotateCw, RotateCcw, CheckCircle2, Wifi, WifiOff } from "lucide-react";
+import { useState, useEffect, useCallback } from "react";
+import { RotateCw, RotateCcw } from "lucide-react";
 import { Button } from "../components/ui/button";
-import { Badge } from "../components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "../components/ui/utils";
 import { toast } from "sonner";

@@ -90,13 +90,12 @@ class EstimationStore {
   private writeQueues: Map<string, Promise<void>> = new Map();
   private pendingWriteCount = 0;
   private writeSeq: Map<string, number> = new Map();
-  private permissionUnsubscribe: (() => void) | null = null;
 
   constructor(baseUrl = APP_CONFIG.apiBaseUrl) {
     this.baseUrl = baseUrl.replace(/\/$/, "");
     this.seedDefaultsInMemory();
 
-    this.permissionUnsubscribe = permissionStore.subscribe(() => {
+    permissionStore.subscribe(() => {
       const authStatus = permissionStore.getSessionAuthStatus();
       if (authStatus === "unauthenticated" || authStatus === "forbidden") {
         this.hasSyncedBackend = false;

@@ -13,7 +13,6 @@ import { dbPermissionRepository } from "../repositories/dbPermissionRepository";
 import { dbPaymentMethodRepository } from "../repositories/dbPaymentMethodRepository";
 import { db, getDb, runInTransaction } from "../database/db";
 import { validateAndNormalizeBusinessDate } from "../utils/dateNormalizer";
-import { recalculateKasKantorRunningBalances, recalculateKasMessengerRunningBalances } from "./cashLedgerCalculationService";
 import type { DatabaseSync } from "node:sqlite";
 import { InvoiceBillingRecord, KasKantorItem, PengeluaranItem, KasMessengerItem, PayoutTransactionRecord, RefundStatus } from "../../../src/domain/finance/types";
 import { OperationalOrder } from "../../../src/domain/order/types";
@@ -116,8 +115,6 @@ export class FinanceService {
   private readonly financeRepo: typeof dbFinanceRepository;
   private readonly orderRepo: typeof dbOrderRepository;
   private readonly auditRepo: typeof dbAuditRepository;
-  private readonly documentRepo: typeof dbDocumentRepository;
-  private readonly messengerRepo: typeof dbMessengerRepository;
 
   constructor(deps?: FinanceServiceDependencies) {
     if (deps && process.env.NODE_ENV === "production") {
@@ -126,8 +123,6 @@ export class FinanceService {
     this.financeRepo = deps?.financeRepo ?? dbFinanceRepository;
     this.orderRepo = deps?.orderRepo ?? dbOrderRepository;
     this.auditRepo = deps?.auditRepo ?? dbAuditRepository;
-    this.documentRepo = deps?.documentRepo ?? dbDocumentRepository;
-    this.messengerRepo = deps?.messengerRepo ?? dbMessengerRepository;
   }
   public getAllInvoices(): InvoiceBillingRecord[] {
     return dbFinanceRepository.getAllInvoices();

@@ -46,7 +46,6 @@ export class ApiFinanceProvider implements IFinanceDataProvider {
   private hasAuthoritativeProfit = false;
   private hasAuthoritativeCashbackHistory = false;
   private listeners: Set<() => void> = new Set();
-  private isInitialized = false;
   private isLoadingState = false;
   private lastError: Error | null = null;
   private profitError: Error | null = null;
@@ -90,9 +89,7 @@ export class ApiFinanceProvider implements IFinanceDataProvider {
     ) {
       this.authStatus = "hydrating";
       this.pendingHydrationFetch = true;
-      this.isInitialized = false;
     } else if (initialStatus === "forbidden") {
-      this.isInitialized = true;
     } else if (initialStatus === "authenticated") {
       this.initFromApi();
     }
@@ -169,7 +166,6 @@ export class ApiFinanceProvider implements IFinanceDataProvider {
     this.activeFetchPromise = null;
     this.inFlightAuthKey = null;
     this.lastFetchedAuthKey = null;
-    this.isInitialized = false;
     this.isLoadingState = false;
     this.lastError = null;
     this.profitError = null;
@@ -213,7 +209,6 @@ export class ApiFinanceProvider implements IFinanceDataProvider {
       }
       this.authStatus = "hydrating";
       this.pendingHydrationFetch = true;
-      this.isInitialized = false;
       this.isLoadingState = false;
       this.notify();
       return;
@@ -223,7 +218,6 @@ export class ApiFinanceProvider implements IFinanceDataProvider {
       this.clearSessionData();
       this.authStatus = "forbidden";
       this.pendingHydrationFetch = false;
-      this.isInitialized = true;
       this.isLoadingState = false;
       this.lastFetchedAuthKey = nextAuthKey;
       this.notify();
@@ -404,7 +398,6 @@ export class ApiFinanceProvider implements IFinanceDataProvider {
       // Fail-closed: token exists before role hydration completes.
       // Defer initial fetch until permissionStore hydrates a valid role.
       this.pendingHydrationFetch = true;
-      this.isInitialized = false;
       this.isLoadingState = false;
       this.lastError = null;
       this.profitError = null;
@@ -427,7 +420,6 @@ export class ApiFinanceProvider implements IFinanceDataProvider {
       this.isLoadingState = false;
       this.lastError = null;
       this.profitError = null;
-      this.isInitialized = true;
       this.lastFetchedAuthKey = this.buildAuthStateKey();
       this.notify();
       return;
@@ -645,7 +637,6 @@ export class ApiFinanceProvider implements IFinanceDataProvider {
         }
 
         if (!this.isDestroyed && capturedGeneration === this.authGeneration) {
-          this.isInitialized = true;
           this.isLoadingState = false;
           this.lastFetchedAuthKey = capturedAuthKey;
           this.notify();
@@ -780,7 +771,6 @@ export class ApiFinanceProvider implements IFinanceDataProvider {
         const eligiblePayment = Math.min(dibayar, totalTagihan);
         const rawBiayaSamsat = Number(inv.biayaSamsat ?? 0);
         const rawBiayaLainnya = Math.max(0, Number((inv as any).biayaLainnya ?? 0));
-        const totalDirectCost = rawBiayaSamsat + rawBiayaLainnya;
         const isExplicitZero = Boolean(
           inv.isExplicitZero ||
             (inv as any).isZeroCostPromotion ||

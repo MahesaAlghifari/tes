@@ -9,11 +9,9 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Loader2,
   LogOut,
   Menu,
   Moon,
-  RefreshCw,
   Settings,
   ShieldAlert,
   Sun,
@@ -108,10 +106,8 @@ function AppContent() {
   const navigate = useNavigate();
   const {
     services: masterServices,
-    hasSynced: hasServicesSynced,
     isLoading: isServicesLoading,
     error: servicesError,
-    refreshServices,
   } = useServiceStore();
 
   // Derived service catalog for Biaya Layanan breadcrumbs & labels (must stay unconditional above early returns)
@@ -1007,7 +1003,7 @@ function AppContent() {
                     <Route path="/manajemen/karyawan" element={<MasterData defaultTab="karyawan" />} />
                     <Route path="/manajemen/pengguna" element={<MasterData defaultTab="pengguna" />} />
                     <Route path="/manajemen/hak-akses" element={<AccessManagement currentUserId={userId} currentUserName={userName} />} />
-                    <Route path="/manajemen/riwayat-aktivitas" element={<AuditLog currentUserRole={userRole || 'admin'} />} />
+                    <Route path="/manajemen/riwayat-aktivitas" element={<AuditLog />} />
 
                     {/* Messenger Tasks & History (Admin View) */}
                     <Route path="/messenger/tasks" element={<MessengerTask />} />
@@ -1336,7 +1332,7 @@ const SidebarContent = memo(function SidebarContent({
 });
 
 function ThemeToggle() {
-  const { theme, toggleTheme } = useTheme();
+  const { toggleTheme } = useTheme();
   
   return (
     <Button 

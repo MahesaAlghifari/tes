@@ -3,7 +3,6 @@ import {
   SERVICE_STANDARD_BASELINES,
   resolveTariff,
   getComponentJurisdiction,
-  getStandardJasa,
   isServiceComponentEnabledForVehicle,
   normalizeVehicleCategory,
   resolveActiveServiceComponents,
@@ -274,7 +273,6 @@ class PricingStore {
 
   private listeners: Set<() => void> = new Set();
   private storeVersion = 0;
-  private unsubscribeRepo?: () => void;
   private isLoadingState = false;
   private lastError: string | null = null;
   private isDataStale = false;
@@ -290,7 +288,7 @@ class PricingStore {
   constructor() {
     this.initializeCatalogOnly();
     this.syncFromRepository({ skipOperationalFetch: true });
-    this.unsubscribeRepo = pricingRepository.subscribe(() => {
+    pricingRepository.subscribe(() => {
       if (this.isInitializingFromApi) return;
       this.syncFromRepository({ skipOperationalFetch: this.isMutatingTariffs });
     });
@@ -1063,7 +1061,6 @@ class PricingStore {
       await pricingRepository.updateSamsatOffice(id, normalizedUpdates);
     }
 
-    const oldName = samsat.name;
     const oldWilayah = samsat.wilayah;
     if (normalizedUpdates.name) samsat.name = normalizedUpdates.name;
     if (normalizedUpdates.wilayah) samsat.wilayah = normalizedUpdates.wilayah;
@@ -2860,7 +2857,6 @@ class PricingStore {
       this.biayaLayananRows.find((r) => resolveServiceId(r.layanan) === serviceId)?.layanan ||
       canonicalServiceDisplayNames[serviceId] ||
       serviceIdOrName;
-    const baseline = SERVICE_CANONICAL_BASELINES[serviceId] || { jasa: 250000, kurir: 50000 };
 
     // Helper for safe non-destructive merge of biayaLainnya
     const safeMergeBiayaLainnya = (targetItems: any[] = [], sourceItems: any[] = []): any[] => {

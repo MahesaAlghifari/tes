@@ -72,7 +72,7 @@ export function extractRowUangMasuk(row: any): number {
 /**
  * Extracts actual valid uang keluar (Samsat fees & direct operational expenses) for a Data Penjualan row.
  */
-export function extractRowUangKeluar(row: any, category?: string): number {
+export function extractRowUangKeluar(row: any, _category?: string): number {
   if (isCancelledTransaction(row)) return 0;
 
   // Primary component: Biaya Pokok Samsat / official Samsat fee

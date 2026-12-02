@@ -4,9 +4,8 @@ import { motion } from "motion/react";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { Separator } from "./ui/separator";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
-import { Badge, getStatusBadgeClass } from "./ui/badge";
+import { Badge } from "./ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { DataTableShell, DataTableEmptyRow } from "./ui/data-table";
 import { TablePagination } from "./ui/TablePagination";
@@ -25,18 +24,12 @@ import {
   FileText,
   Check,
   CheckCircle2,
-  AlertTriangle,
   Info,
-  Play,
-  ArrowRight,
   UserCheck,
   Calendar,
-  History,
   Wallet,
-  Building2,
   ExternalLink,
   Receipt,
-  CheckCheck,
   Layers,
   ArrowRightLeft,
   Trash2,
@@ -46,27 +39,19 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Checkbox } from "./ui/checkbox";
 import { Label } from "./ui/label";
 import { toast } from "sonner";
-import { useOrderStore, orderStore, OperationalOrder, StageName } from "../data/orderStore";
+import { useOrderStore, orderStore, OperationalOrder } from "../data/orderStore";
 import {
   deriveMessengerTasksFromOrders,
-  deriveAssignedMessengerTasks,
   isTaskAssignedMessenger,
-  calculateOrderTagihan,
   MessengerTaskItem,
   resolveMessengerEmployeeId,
   completeMessengerPickup,
   completeSamsatProcess,
   completeSamsatResultPickup,
   completeMessengerDelivery,
-  startMessengerTask,
-  deriveSingleTaskFromOrder,
-  updateMessengerTaskStatusAction,
-  updateMessengerComponent,
-  addSamsatComponentToOrder,
   buildMergedSamsatComponentsForTask,
   calculateComponentSyncUpdates,
   stripProtectedRootFinalFields,
-  getMasterSamsatComponents,
   MessengerComponentProgress,
   reassignMessengerTaskAction,
 } from "../data/messengerTaskAdapter";
@@ -80,15 +65,12 @@ import {
   usePricingStore,
   resolveSamsatId,
   resolveServiceId,
-  isComponentScopedForVehicle,
 } from "../data/pricingStore";
 import { isEligibleActiveSamsatComponent } from "../../domain/pricing/hargaDasarHelpers";
 import {
   getComponentJurisdiction,
   normalizeVehicleCategory,
 } from "../../domain/pricing/pricingResolver";
-
-const getStatusColor = (status: string) => getStatusBadgeClass(status);
 
 const getStatusIcon = (status: string) => {
   switch (status) {
@@ -106,23 +88,6 @@ const getStatusIcon = (status: string) => {
       return <Truck className="w-4 h-4" />;
   }
 };
-
-function formatDateTime(isoString?: string): string {
-  if (!isoString) return "-";
-  try {
-    const d = new Date(isoString);
-    if (isNaN(d.getTime())) return isoString;
-    return d.toLocaleString("id-ID", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return isoString;
-  }
-}
 
 function getCurrentAdminUser(): { userId?: string; userName: string; role: string; employeeId?: string } {
   try {
@@ -151,7 +116,7 @@ function getCurrentAdminUser(): { userId?: string; userName: string; role: strin
 export function MessengerTask() {
   const navigate = useNavigate();
   // Authoritative Single Source of Truth: OrderStore
-  const { activeOrders, archivedOrders } = useOrderStore();
+  const { activeOrders } = useOrderStore();
   const { karyawan } = useKaryawanPengguna();
   const { services } = useServiceStore();
   usePricingStore();
@@ -234,11 +199,6 @@ export function MessengerTask() {
     return orderStore.getOrderByNo(ambilAlihTask.noBerkas) || null;
   }, [ambilAlihTask, activeOrders]);
 
-  const liveComponents: MessengerComponentProgress[] = useMemo(() => {
-    if (!liveOrder) return [];
-    return buildMergedSamsatComponentsForTask(liveOrder);
-  }, [liveOrder, activeOrders]);
-
   // Available messengers for filtering (strictly messengers who have active assigned tasks)
   const filterMessengers = useMemo(() => {
     const set = new Set<string>();
@@ -288,7 +248,6 @@ export function MessengerTask() {
 
   // Pagination for Active Tasks
   const filteredData = getFilteredData();
-  const totalPages = Math.max(1, Math.ceil(filteredData.length / itemsPerPage));
   const startIndex = (currentPage - 1) * itemsPerPage;
   const paginatedData = filteredData.slice(startIndex, startIndex + itemsPerPage);
 

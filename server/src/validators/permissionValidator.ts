@@ -11,7 +11,7 @@
  * - Security invariants enforcement (Stage 6 Supervisi and Access Management lockdown)
  */
 
-import { RolePermissions, StageActionPermissions, ModulePermission } from "../config/defaultPermissions";
+import { StageActionPermissions, ModulePermission } from "../config/defaultPermissions";
 
 export const CANONICAL_MODULE_KEYS = [
   "dashboard",

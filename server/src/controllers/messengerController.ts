@@ -116,19 +116,14 @@ export async function getTaskDetail(req: Request, res: Response, next: NextFunct
     if (user?.role === "messenger") {
       const authMessenger = resolveAuthenticatedMessenger(user);
       const userEmpId = authMessenger.employeeId.toLowerCase();
-      const userName = authMessenger.name.toLowerCase();
       const userId = authMessenger.userId.toLowerCase();
 
       const task = data.task;
       const rawOrder = task.rawOrder as any;
 
-      const taskMessenger = (task.messenger || "").toLowerCase();
       const taskEmpId = (task.messengerEmployeeId || "").toLowerCase();
 
-      const orderMessenger = (rawOrder?.messenger || "").toLowerCase();
-      const assignedName = (rawOrder?.assignedMessengerName || "").toLowerCase();
       const assignedId = (rawOrder?.assignedMessengerId || "").toLowerCase();
-      const deliveryMessenger = (rawOrder?.messengerPengantar || "").toLowerCase();
       const deliveryId = (rawOrder?.deliveryMessengerId || "").toLowerCase();
       const samsatMessengerId = (rawOrder?.samsatMessengerId || "").toLowerCase();
       const samsatPickupMessengerId = (rawOrder?.samsatPickupMessengerId || "").toLowerCase();

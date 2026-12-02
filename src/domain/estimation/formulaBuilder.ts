@@ -571,7 +571,7 @@ export function findFormulaVariableOption(
 export function getDefaultFormulaSpecForComponent(
   rule: EstimationComponentRule,
   serviceType: EstimationServiceType | string,
-  vehicleType: "Mobil" | "Motor",
+  _vehicleType: "Mobil" | "Motor",
   template?: EstimationTemplateConfig
 ): ComponentFormulaSpec {
   if (rule.customFormula) {

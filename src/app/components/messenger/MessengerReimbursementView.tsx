@@ -23,12 +23,7 @@ import {
 import {
   Receipt,
   Plus,
-  Clock,
-  CheckCircle2,
-  FileText,
   Camera,
-  Layers,
-  ArrowRight,
   Eye,
   MessageSquare,
 } from "lucide-react";

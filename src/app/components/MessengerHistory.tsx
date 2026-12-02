@@ -1,10 +1,9 @@
-import React, { useState, useMemo, useEffect } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { useState, useMemo, useEffect } from "react";
+import { motion } from "motion/react";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Badge } from "./ui/badge";
-import { Separator } from "./ui/separator";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { TablePagination } from "./ui/TablePagination";
@@ -20,7 +19,6 @@ import {
   Eye,
   RotateCcw,
   ArrowLeft,
-  DollarSign,
   Receipt,
   Building2,
   PackageOpen,
@@ -30,27 +28,17 @@ import {
   User,
   Phone,
   MapPin,
-  AlertCircle,
-  ExternalLink,
   ChevronRight,
-  TrendingUp,
   Info,
-  ShieldCheck,
-  Check,
-  XCircle,
-  Clock3,
 } from "lucide-react";
-import { toast } from "sonner";
-import { useOrderStore, OperationalOrder } from "../data/orderStore";
+import { useOrderStore } from "../data/orderStore";
 import { useFinanceStore } from "../data/financeStore";
 import { useKaryawanPengguna } from "../data/karyawanPenggunaAdapter";
-import { APP_CONFIG } from "../config/appConfig";
 import {
   MessengerHistoryItem,
   MessengerTaskType,
   ReimbursementRequest,
   deriveAllMessengerHistory,
-  calculateOrderTagihan,
 } from "../data/messengerTaskAdapter";
 import { formatRupiah } from "../utils/financeFormatters";
 import { apiMessengerProvider } from "../../data/api/apiMessengerProvider";

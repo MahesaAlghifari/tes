@@ -234,10 +234,6 @@ export function seedCanonicalServices(targetDb: DatabaseSync): void {
 
 const _initializedConnections = new WeakSet<DatabaseSync>();
 
-export function isSchemaInitialized(targetDb: DatabaseSync): boolean {
-  return _initializedConnections.has(targetDb);
-}
-
 export function initializeSchema(targetDb: DatabaseSync, options?: { force?: boolean }): void {
   if (!options?.force && _initializedConnections.has(targetDb)) {
     return;

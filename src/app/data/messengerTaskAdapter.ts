@@ -16,7 +16,6 @@ import {
   extractActiveEstimationTemplateComponents,
   hasGeneralEstimationTemplate,
   isAdminAccIdOrSkpComponent,
-  resolveMandatoryEstimationBreakdownKeys,
 } from "../../domain/estimation/samsatTemplateSync";
 import {
   computeOrderStage8FinalTotal,
@@ -818,7 +817,7 @@ export function resolveMessengerEmployeeId(
 export function isTaskAssignedToMessenger(
   task: MessengerTaskItem,
   employeeId?: string,
-  optionalUserName?: string,
+  _optionalUserName?: string,
   userId?: string
 ): boolean {
   const empId = (task.assignedMessengerId || "").trim();

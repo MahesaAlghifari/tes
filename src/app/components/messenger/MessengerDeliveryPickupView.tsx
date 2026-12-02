@@ -1,15 +1,8 @@
 import { useState, useMemo, useEffect } from "react";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import {
   Truck,
-  PackageCheck,
-  CheckCircle2,
-  Inbox,
-  PlayCircle,
-  Plus,
-  ArrowRight,
   ClipboardList,
 } from "lucide-react";
 import {
